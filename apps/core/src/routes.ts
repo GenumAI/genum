@@ -14,12 +14,19 @@ import { createFileRouter } from "./routers/FileRouter";
 import { createSystemRouter } from "./routers/SystemRouter";
 import { createMailServiceRouter } from "./routers/MailServiceRouter";
 import { createOtlpRouter } from "./routers/OtlpRouter";
+import { isLocalInstance } from "@/utils/env";
 
 export function setupRoutes(app: Express): void {
 	const w = createAuthMiddleware();
 
 	// auth
-	app.use(`/auth/local`, createLocalUserRouter());
+	// Password accounts exist only on self-hosted instances. Cloud signs in through Auth0, and a
+	// password account there has an empty authID that the cloud auth check never accepts -- yet
+	// registering one still creates the user, its personal organization and the post-register
+	// webhook. So on cloud these routes must not exist at all.
+	if (isLocalInstance()) {
+		app.use(`/auth/local`, createLocalUserRouter());
+	}
 	app.use(`/auth`, createAdminRouter());
 	app.use(`/admin`, createAdminRouter());
 
