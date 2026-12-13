@@ -49,7 +49,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-4.1-nano", AiVendor.OPENAI)
-		.deprecated("2026-10-23")
+		.retired("2026-10-23", "gpt-6-luna")
 		.displayName("GPT-4.1 nano")
 		.description("GPT-4.1 nano is the fastest, most cost-effective GPT-4.1 model.")
 		.pricing({ prompt: 0.1, completion: 0.4, cacheRead: 0.025 })
@@ -74,7 +74,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3", AiVendor.OPENAI)
-		.deprecated("2026-12-11")
+		.retired("2026-12-11", "gpt-6.1-sol")
 		.displayName("o3")
 		.description(
 			"o3 is a well-rounded and powerful model across domains. It sets a new standard for math, science, coding, and visual reasoning tasks. It also excels at technical writing and instruction-following.",
@@ -87,7 +87,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3-pro", AiVendor.OPENAI)
-		.deprecated("2026-12-11")
+		.retired("2026-12-11", "gpt-6.1-sol")
 		.displayName("o3 pro")
 		.description(
 			"o3 pro is a more powerful version of o3. It is optimized for complex tasks and problem solving.",
@@ -100,7 +100,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3-mini", AiVendor.OPENAI)
-		.deprecated("2026-10-23")
+		.retired("2026-10-23", "gpt-6-luna")
 		.displayName("o3 mini")
 		.description(
 			"o3 mini is a smaller version of o3. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -113,7 +113,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o4-mini", AiVendor.OPENAI)
-		.deprecated("2026-10-23")
+		.retired("2026-10-23", "gpt-6-luna")
 		.displayName("o4 mini")
 		.description(
 			"o4 mini is a smaller version of o4. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -126,7 +126,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5", AiVendor.OPENAI)
-		.deprecated("2026-12-11")
+		.retired("2026-12-11", "gpt-6.1-sol")
 		.displayName("GPT-5")
 		.description(
 			"GPT-5 is a powerful model for coding and agentic tasks with configurable reasoning and non-reasoning effort.",
@@ -140,7 +140,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-mini", AiVendor.OPENAI)
-		.deprecated("2026-12-11")
+		.retired("2026-12-11", "gpt-6-luna")
 		.displayName("GPT-5 mini")
 		.description(
 			"GPT-5 mini is a smaller version of GPT-5. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -154,7 +154,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-nano", AiVendor.OPENAI)
-		.deprecated("2026-12-11")
+		.retired("2026-12-11", "gpt-6-luna")
 		.displayName("GPT-5 nano")
 		.description(
 			"GPT-5 nano is a smaller version of GPT-5. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -168,7 +168,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-pro", AiVendor.OPENAI)
-		.deprecated("2026-12-11")
+		.retired("2026-12-11", "gpt-6.1-sol")
 		.displayName("GPT-5 pro")
 		.description(
 			"GPT-5 pro is a more powerful version of GPT-5. It is optimized for complex tasks and problem solving.",

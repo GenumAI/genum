@@ -4,7 +4,7 @@ import type { Database } from "@/database/db";
 import { migrateSystemPromptModels, type SystemPromptModel } from "./models";
 
 const MODELS = [
-	{ id: 1, name: "o4-mini", vendor: AiVendor.OPENAI, apiKeyId: null, parametersConfig: null },
+	{ id: 1, name: "gpt-5.1", vendor: AiVendor.OPENAI, apiKeyId: null, parametersConfig: null },
 	{ id: 2, name: "gpt-5.6-luna", vendor: AiVendor.OPENAI, apiKeyId: null, parametersConfig: null },
 	{ id: 3, name: "gpt-5", vendor: AiVendor.OPENAI, apiKeyId: null, parametersConfig: null },
 	{ id: 4, name: "gpt-5.6-terra", vendor: AiVendor.OPENAI, apiKeyId: null, parametersConfig: null },
@@ -75,7 +75,7 @@ describe("migrateSystemPromptModels", () => {
 		});
 		expect(db.prompts.commit).toHaveBeenCalledWith(
 			100,
-			"Move to gpt-5.6-luna: o4-mini shuts down on 2026-10-23",
+			"Move to gpt-5.6-luna: gpt-5.1 shuts down on 2027-04-01",
 			7,
 		);
 		expect(db.prompts.changePromptCommitStatus).toHaveBeenCalledWith(100, true);
@@ -117,7 +117,7 @@ describe("migrateSystemPromptModels", () => {
 		const db = makeDb({ PROMPT_AUDITOR: { languageModelId: 1 } });
 
 		await migrateSystemPromptModels(db as unknown as Database, 7, [
-			{ ...AUDITOR, languageModelName: "o4-mini" },
+			{ ...AUDITOR, languageModelName: "gpt-5.1" },
 		]);
 
 		expect(db.prompts.commit).not.toHaveBeenCalled();
