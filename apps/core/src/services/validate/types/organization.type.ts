@@ -1,3 +1,4 @@
+import { timeZoneSchema } from "@/utils/timezone";
 import { emailSchema } from "@/utils/email";
 import { z } from "zod";
 import {
@@ -56,6 +57,8 @@ export const OrganizationUsageStatsSchema = z
 		fromDate: z.coerce.date(),
 		toDate: z.coerce.date(),
 		projectId: z.coerce.number().int().positive().optional(),
+		// The viewer's IANA zone; daily buckets are its calendar days. Absent means UTC.
+		timeZone: timeZoneSchema,
 	})
 	.partial()
 	.strict();

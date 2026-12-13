@@ -2,6 +2,7 @@ import { apiClient, type ApiRequestConfig } from "../client";
 import type { OrganizationRole } from "../organization";
 import type { Log, LogDetail, LogsResponse, PromptName } from "@/types/logs";
 import type { TraceSpansResponse } from "@/types/spans";
+import { getBrowserTimeZone } from "@/lib/timezone";
 
 // ============================================================================
 // Enums
@@ -210,10 +211,8 @@ export const projectApi = {
 		toDate: string,
 		config?: ApiRequestConfig,
 	): Promise<UsageData> => {
-		const response = await apiClient.get<UsageData>(
-			`/project/usage_v2?fromDate=${fromDate}&toDate=${toDate}`,
-			config,
-		);
+		const params = new URLSearchParams({ fromDate, toDate, timeZone: getBrowserTimeZone() });
+		const response = await apiClient.get<UsageData>(`/project/usage_v2?${params}`, config);
 		return response.data;
 	},
 

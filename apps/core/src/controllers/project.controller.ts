@@ -179,13 +179,14 @@ export class ProjectController {
 
 	public async getProjectDetailedUsageStats(req: Request, res: Response) {
 		const metadata = req.genumMeta.ids;
-		const { fromDate, toDate } = ProjectUsageStatsSchema.parse(req.query);
+		const { fromDate, toDate, timeZone } = ProjectUsageStatsSchema.parse(req.query);
 
 		const stats = await getProjectUsageWithDailyStats(
 			metadata.orgID,
 			metadata.projID,
 			fromDate,
 			toDate,
+			timeZone,
 		);
 
 		const promptNamesAll = await db.prompts.getPromptNames(metadata.projID);

@@ -1,3 +1,4 @@
+import { timeZoneSchema } from "@/utils/timezone";
 import { z } from "zod";
 import { ProjectMemberSchema, ProjectSchema as ProjectSchemaGenerated } from "@/prisma-types";
 import { ProjectRole } from "@/prisma";
@@ -47,6 +48,8 @@ export const ProjectUsageStatsSchema = z
 	.object({
 		fromDate: z.coerce.date(),
 		toDate: z.coerce.date(),
+		// The viewer's IANA zone; daily buckets are its calendar days. Absent means UTC.
+		timeZone: timeZoneSchema,
 	})
 	.partial()
 	.strict();
