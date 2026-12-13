@@ -20,6 +20,7 @@ type Model = Awaited<ReturnType<Database["languageModels"]["getModels"]>>[number
  * - The productive commit, which the API serves, gets a new commit by the system user that
  *   copies it with only the model and its settings changed. It is never rebuilt from the draft:
  *   that would publish edits the author has not committed.
+ * With `dryRun`, it reports what it would move and writes nothing.
  * The committed flag is left alone: draft and commit move together, so whatever it said stays true.
  *
  * Settings are sanitized for the new model, which drops what it does not take (GPT-6 has no
@@ -29,10 +30,11 @@ type Model = Awaited<ReturnType<Database["languageModels"]["getModels"]>>[number
 export async function migrateRetiredModelPrompts(
 	database: Database,
 	systemUserId: number,
-): Promise<void> {
+	{ dryRun = false }: { dryRun?: boolean } = {},
+): Promise<{ drafts: number; commits: number }> {
 	const models = await database.languageModels.getModels();
 	const targets = retiredModelTargets(models);
-	if (targets.size === 0) return;
+	if (targets.size === 0) return { drafts: 0, commits: 0 };
 
 	const modelConfigService = new ModelConfigService();
 	const sanitize = (target: Model, config: unknown) =>
@@ -59,20 +61,26 @@ export async function migrateRetiredModelPrompts(
 		}
 	}
 
-	if (drafts + commits > 0) {
+	if (drafts + commits > 0 || dryRun) {
 		console.log(
-			`Moved off shut-down models: ${drafts} prompt drafts, ${commits} productive commits`,
+			`${dryRun ? "Would move" : "Moved"} off shut-down models: ` +
+				`${drafts} prompt drafts, ${commits} productive commits`,
 		);
 	}
+	return { drafts, commits };
 
 	async function movePrompt(prompt: (typeof prompts)[number]) {
 		const moved = { draft: false, commit: false };
+		const changes: string[] = [];
 		const draftTarget = targets.get(prompt.languageModelId);
 		if (draftTarget) {
-			await database.prompts.updatePromptLLMConfig(prompt.id, {
-				languageModelId: draftTarget.target.id,
-				languageModelConfig: sanitize(draftTarget.target, prompt.languageModelConfig),
-			});
+			if (!dryRun) {
+				await database.prompts.updatePromptLLMConfig(prompt.id, {
+					languageModelId: draftTarget.target.id,
+					languageModelConfig: sanitize(draftTarget.target, prompt.languageModelConfig),
+				});
+			}
+			changes.push(`draft ${draftTarget.retired.name} -> ${draftTarget.target.name}`);
 			moved.draft = true;
 		}
 
@@ -80,17 +88,26 @@ export async function migrateRetiredModelPrompts(
 		const commitTarget = commit && targets.get(commit.languageModelId);
 		if (commit && commitTarget) {
 			const { retired, target, retiredOn } = commitTarget;
-			await database.prompts.commitVersionWithModel(
-				prompt.id,
-				commit,
-				{
-					languageModelId: target.id,
-					languageModelConfig: sanitize(target, commit.languageModelConfig),
-				},
-				`Move to ${target.name}: ${retired.name} was shut down on ${retiredOn}`,
-				systemUserId,
-			);
+			if (!dryRun) {
+				await database.prompts.commitVersionWithModel(
+					prompt.id,
+					commit,
+					{
+						languageModelId: target.id,
+						languageModelConfig: sanitize(target, commit.languageModelConfig),
+					},
+					`Move to ${target.name}: ${retired.name} was shut down on ${retiredOn}`,
+					systemUserId,
+				);
+			}
+			changes.push(`productive commit ${retired.name} -> ${target.name}`);
 			moved.commit = true;
+		}
+		if (changes.length > 0) {
+			console.log(
+				`  prompt ${prompt.id} "${prompt.name}" (project ${prompt.projectId}): ` +
+					changes.join(", "),
+			);
 		}
 		return moved;
 	}

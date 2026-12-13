@@ -135,6 +135,23 @@ describe("migrateRetiredModelPrompts", () => {
 		expect(db.prompts.commitVersionWithModel).not.toHaveBeenCalled();
 	});
 
+	it("reports what it would move and writes nothing on a dry run", async () => {
+		const db = makeDb([{ id: 17, languageModelId: 1, languageModelConfig: {} }], {
+			17: commit(3),
+		});
+
+		const result = await migrateRetiredModelPrompts(db as unknown as Database, 7, {
+			dryRun: true,
+		});
+
+		expect(result).toEqual({ drafts: 1, commits: 1 });
+		expect(db.prompts.updatePromptLLMConfig).not.toHaveBeenCalled();
+		expect(db.prompts.commitVersionWithModel).not.toHaveBeenCalled();
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining("draft gpt-5-mini -> gpt-6-luna, productive commit gpt-5 -> gpt-6.1-sol"),
+		);
+	});
+
 	// The seed runs before core starts; one bad prompt must not keep the instance down.
 	it("logs a prompt it cannot move and carries on with the rest", async () => {
 		const db = makeDb(
@@ -146,9 +163,7 @@ describe("migrateRetiredModelPrompts", () => {
 		);
 		db.prompts.updatePromptLLMConfig.mockRejectedValueOnce(new Error("boom"));
 
-		await expect(migrateRetiredModelPrompts(db as unknown as Database, 7)).resolves.toBe(
-			undefined,
-		);
+		await expect(migrateRetiredModelPrompts(db as unknown as Database, 7)).resolves.toEqual({ drafts: 1, commits: 0 });
 
 		expect(db.prompts.updatePromptLLMConfig).toHaveBeenCalledTimes(2);
 		expect(console.error).toHaveBeenCalledWith(
