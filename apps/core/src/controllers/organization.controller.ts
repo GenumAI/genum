@@ -273,7 +273,9 @@ export class OrganizationController {
 
 	public async getOrganizationDailyUsageStats(req: Request, res: Response) {
 		const metadata = req.genumMeta.ids;
-		const { fromDate, toDate, projectId } = OrganizationUsageStatsSchema.parse(req.query);
+		const { fromDate, toDate, projectId, timeZone } = OrganizationUsageStatsSchema.parse(
+			req.query,
+		);
 		let projectIds: number[];
 
 		if (projectId) {
@@ -288,6 +290,7 @@ export class OrganizationController {
 			projectIds,
 			fromDate,
 			toDate,
+			timeZone,
 		);
 		res.status(200).json(stats);
 	}

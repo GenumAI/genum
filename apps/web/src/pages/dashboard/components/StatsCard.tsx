@@ -1,11 +1,8 @@
-import type {
-	UsageData,
-	UsageDailyStat,
-	UsageDailyStatField,
-} from "@/api/project/project.api";
+import type { UsageData, UsageDailyStat, UsageDailyStatField } from "@/api/project/project.api";
 import { Skeleton } from "@/components/ui/skeleton";
 import { StatsCardWithLineChart } from "./StatsCardWithLineChart";
 import { formatCount } from "@/pages/dashboard/utils/formatNumber";
+import { parseISO } from "date-fns";
 
 interface Props {
 	data?: UsageData;
@@ -29,7 +26,9 @@ export function StatsCards({ data, isLoading = false }: Props) {
 
 	const transformDailyStats = (dailyStats: UsageDailyStat[], field: UsageDailyStatField) => {
 		return dailyStats.map((stat) => ({
-			date: new Date(stat.date).toLocaleDateString("en-US", {
+			// A bare `YYYY-MM-DD` is the viewer's own day. `new Date()` would read it as UTC
+			// midnight, which is the previous evening west of Greenwich.
+			date: parseISO(stat.date).toLocaleDateString("en-US", {
 				month: "numeric",
 				day: "numeric",
 			}),

@@ -4,6 +4,7 @@
  */
 
 import moment from "moment";
+import { DEFAULT_TIME_ZONE, dayInTimeZone, daysInTimeZone } from "@/utils/timezone";
 import { CLICKHOUSE_TABLES, clickhouseClient } from "./client";
 import { formatClickHouseTimestamp, mapApiKeyStatsRow } from "./mappers";
 import { QUERIES } from "./queries";
@@ -34,6 +35,7 @@ export async function getProjectUsageStats(
 	projectId: number,
 	fromDate?: Date,
 	toDate?: Date,
+	timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<ProjectUsageStats> {
 	const from = fromDate ?? moment().subtract(30, "days").toDate();
 	const to = toDate ?? new Date();
@@ -66,9 +68,9 @@ export async function getProjectUsageStats(
 			total_tokens_sum: Number(row.total_tokens_sum || 0),
 			average_response_ms: Math.round(Number(row.average_response_ms || 0)),
 			total_cost: Number(row.total_cost || 0),
-			// The API still reports the window as days; the QUERY is now exact.
-			from_date: moment.utc(from).format("YYYY-MM-DD"),
-			to_date: moment.utc(to).format("YYYY-MM-DD"),
+			// The API still reports the window as days, in the viewer's zone; the QUERY is exact.
+			from_date: dayInTimeZone(from, timeZone),
+			to_date: dayInTimeZone(to, timeZone),
 		};
 	} catch (error) {
 		console.error("Error getting project usage stats from ClickHouse:", error);
@@ -81,6 +83,7 @@ async function getProjectDetailedUsageStats(
 	projectId: number,
 	fromDate?: Date,
 	toDate?: Date,
+	timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<ProjectDetailedUsageStats> {
 	const from = fromDate ?? moment().subtract(30, "days").toDate();
 	const to = toDate ?? new Date();
@@ -96,7 +99,7 @@ async function getProjectDetailedUsageStats(
 		// when it only ever needed their MAX (~27ms) -- none of them reads another's output.
 		const [projectStats, promptsResult, modelsResult, usersResult, apiKeysResult] =
 			await Promise.all([
-				getProjectUsageStats(orgId, projectId, fromDate, toDate),
+				getProjectUsageStats(orgId, projectId, fromDate, toDate, timeZone),
 				aggregate(QUERIES.PROMPT_STATS(CLICKHOUSE_TABLES.LOGS, where)),
 				aggregate(QUERIES.MODEL_STATS(CLICKHOUSE_TABLES.LOGS, where)),
 				aggregate(
@@ -175,6 +178,7 @@ export async function getOrganizationDailyUsageStats(
 	projectIds: number[],
 	fromDate?: Date,
 	toDate?: Date,
+	timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<OrganizationDailyUsageStats[]> {
 	const from = fromDate ?? moment().subtract(30, "days").toDate();
 	const to = toDate ?? new Date();
@@ -194,7 +198,7 @@ export async function getOrganizationDailyUsageStats(
 		// Get daily stats with all aggregations
 		const result = await clickhouseClient.query({
 			query: QUERIES.ORGANIZATION_DAILY_STATS(CLICKHOUSE_TABLES.LOGS, where),
-			query_params: params,
+			query_params: { ...params, timeZone },
 			format: "JSONEachRow",
 		});
 
@@ -204,7 +208,9 @@ export async function getOrganizationDailyUsageStats(
 		const dailyMap = new Map<string, DailyStatsAggregation>();
 
 		for (const row of data) {
-			const date = moment(row.date).format("YYYY-MM-DD");
+			// ClickHouse returns a Date as `YYYY-MM-DD`, already the viewer's day. Parsing it
+			// would read it in the server's own zone and could move it.
+			const date = String(row.date);
 
 			let dayData = dailyMap.get(date);
 			if (!dayData) {
@@ -286,6 +292,7 @@ export async function getProjectUsageWithDailyStats(
 	projectId: number,
 	fromDate?: Date,
 	toDate?: Date,
+	timeZone: string = DEFAULT_TIME_ZONE,
 ): Promise<ProjectDetailedUsageStatsV2> {
 	const from = fromDate ?? moment().subtract(30, "days").toDate();
 	const to = toDate ?? new Date();
@@ -296,10 +303,10 @@ export async function getProjectUsageWithDailyStats(
 		// The daily buckets do not depend on the V1 block, so they are read alongside it
 		// rather than after it.
 		const [projectStats, dailyResult] = await Promise.all([
-			getProjectDetailedUsageStats(orgId, projectId, fromDate, toDate),
+			getProjectDetailedUsageStats(orgId, projectId, fromDate, toDate, timeZone),
 			clickhouseClient.query({
 				query: QUERIES.PROJECT_DAILY_STATS(CLICKHOUSE_TABLES.LOGS, where),
-				query_params: params,
+				query_params: { ...params, timeZone },
 				format: "JSONEachRow",
 			}),
 		]);
@@ -309,7 +316,7 @@ export async function getProjectUsageWithDailyStats(
 		// Create a map of dates with data
 		const dailyDataMap = new Map<string, ProjectDailyUsageStats>();
 		dailyData.forEach((row) => {
-			const date = moment(row.date).format("YYYY-MM-DD");
+			const date = String(row.date);
 			dailyDataMap.set(date, {
 				date,
 				total_requests: Number(row.total_requests || 0),
@@ -318,28 +325,16 @@ export async function getProjectUsageWithDailyStats(
 			});
 		});
 
-		// Generate all dates in the range and fill missing dates with zeros
-		const daily_stats: ProjectDailyUsageStats[] = [];
-		// UTC, to line up with the `toDate(timestamp)` buckets the query groups by.
-		const startDate = moment.utc(from);
-		const endDate = moment.utc(to);
-		const currentDate = startDate.clone();
-
-		while (currentDate.isSameOrBefore(endDate, "day")) {
-			const dateStr = currentDate.format("YYYY-MM-DD");
-			const existingData = dailyDataMap.get(dateStr);
-			if (existingData) {
-				daily_stats.push(existingData);
-			} else {
-				daily_stats.push({
-					date: dateStr,
+		// Every day of the window, in the viewer's zone, so a quiet day shows as zero.
+		const daily_stats: ProjectDailyUsageStats[] = daysInTimeZone(from, to, timeZone).map(
+			(date) =>
+				dailyDataMap.get(date) ?? {
+					date,
 					total_requests: 0,
 					total_tokens_sum: 0,
 					total_cost: 0,
-				});
-			}
-			currentDate.add(1, "day");
-		}
+				},
+		);
 
 		return {
 			...projectStats,

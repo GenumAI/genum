@@ -210,7 +210,7 @@ export const QUERIES = {
 	 */
 	PROJECT_DAILY_STATS: (table: string, where: string) => `
 		SELECT
-			toDate(timestamp) as date,
+			toDate(timestamp, {timeZone:String}) as date,
 			${RUN_COUNT} as total_requests,
 			sum(tokens_sum) as total_tokens_sum,
 			sum(cost) as total_cost
@@ -225,7 +225,7 @@ export const QUERIES = {
 	 */
 	ORGANIZATION_DAILY_STATS: (table: string, where: string) => `
 		SELECT
-			toDate(timestamp) as date,
+			toDate(timestamp, {timeZone:String}) as date,
 			${RUN_COUNT} as total_requests,
 			sum(tokens_sum) as total_tokens,
 			sum(cost) as total_cost,
