@@ -398,6 +398,53 @@ export class PromptsRepository {
 		return version;
 	}
 
+	/**
+	 * A new master commit that serves `source` unchanged except for its model and settings.
+	 *
+	 * Unlike `commit()`, which snapshots the prompt row, this never reads the draft: a draft may
+	 * hold edits its author has not committed, and moving a prompt off a model must not publish
+	 * them. Text, placeholder snapshot and audit are the source commit's own.
+	 */
+	public async commitVersionWithModel(
+		promptId: number,
+		source: PromptVersion,
+		model: { languageModelId: number; languageModelConfig: Prisma.InputJsonValue },
+		commitMessage: string,
+		authorId: number,
+	) {
+		const masterBranch = await this.getBranchByName(promptId, "master");
+		if (!masterBranch) {
+			throw new Error("branch not found");
+		}
+		const generations = await this.getPromptCommitCount(promptId);
+		const fingerprint = placeholderFingerprint(parsePlaceholderSnapshot(source.placeholders));
+
+		return await this.prisma.promptVersion.create({
+			data: {
+				branch: { connect: { id: masterBranch.id } },
+				value: source.value,
+				commitMsg: commitMessage,
+				commitHash: commitHash(
+					{
+						value: source.value,
+						languageModelId: model.languageModelId,
+						languageModelConfig: model.languageModelConfig,
+					} as Prompt,
+					generations + 1,
+					fingerprint,
+				),
+				languageModel: { connect: { id: model.languageModelId } },
+				languageModelConfig: model.languageModelConfig,
+				placeholders:
+					source.placeholders === null
+						? Prisma.JsonNull
+						: (source.placeholders as Prisma.InputJsonValue),
+				audit: source.audit === null ? undefined : (source.audit as Prisma.InputJsonValue),
+				author: { connect: { id: authorId } },
+			},
+		});
+	}
+
 	public async changePromptCommitStatus(promptId: number, commited: boolean) {
 		return await this.prisma.prompt.update({
 			where: { id: promptId },
@@ -515,6 +562,33 @@ export class PromptsRepository {
 		}
 
 		return prompts.sort((a, b) => a.name.localeCompare(b.name));
+	}
+
+	/**
+	 * Every prompt, in any organization, whose draft or any master commit is on one of these
+	 * models. A superset: whether the productive commit is among them is for the caller to check.
+	 */
+	public async getPromptsOnModels(modelIds: number[]) {
+		if (modelIds.length === 0) return [];
+		const [drafts, versions] = await Promise.all([
+			this.prisma.prompt.findMany({
+				where: { languageModelId: { in: modelIds } },
+				select: { id: true },
+			}),
+			this.prisma.promptVersion.findMany({
+				where: { languageModelId: { in: modelIds }, branch: { name: "master" } },
+				select: { branch: { select: { promptId: true } } },
+				distinct: ["branchId"],
+			}),
+		]);
+		const ids = new Set([
+			...drafts.map((p) => p.id),
+			...versions.map((v) => v.branch.promptId),
+		]);
+		return await this.prisma.prompt.findMany({
+			where: { id: { in: [...ids] } },
+			orderBy: { id: "asc" },
+		});
 	}
 
 	public async getProductiveCommit(promptId: number) {

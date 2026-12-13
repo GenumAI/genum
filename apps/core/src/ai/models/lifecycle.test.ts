@@ -62,6 +62,15 @@ describe("model lifecycle", () => {
 			"gemini-2.0-flash",
 			"gemini-2.0-flash-lite",
 			"gemini-3-pro-preview",
+			"gpt-4.1-nano",
+			"gpt-5",
+			"gpt-5-mini",
+			"gpt-5-nano",
+			"gpt-5-pro",
+			"o3",
+			"o3-mini",
+			"o3-pro",
+			"o4-mini",
 		]);
 	});
 });

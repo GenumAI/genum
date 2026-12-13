@@ -204,10 +204,10 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 	it("still runs a deprecated model", async () => {
 		vi.mocked(db.languageModels.getModelById).mockResolvedValue({
 			id: 3,
-			name: "o4-mini",
+			name: "gpt-5.1",
 			vendor: "OPENAI",
-			promptPrice: 1.1,
-			completionPrice: 4.4,
+			promptPrice: 1.25,
+			completionPrice: 10,
 			apiKeyId: null,
 		} as never);
 
