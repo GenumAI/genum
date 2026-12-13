@@ -2,6 +2,7 @@ import "dotenv/config";
 import { syncModels } from "./models";
 import { createSystemPromptsIfNotExists, DEFAULT_SYSTEM_PROMPTS_DATA } from "./system-prompts";
 import { migrateSystemPromptModels } from "./system-prompts/models";
+import { migrateRetiredModelPrompts } from "./retired-models";
 import { db } from "@/database/db";
 import {
 	addSystemUserToOrganization,
@@ -26,6 +27,7 @@ async function main() {
 	await createLLMAPIKeysIfNotExists(systemOrganizationId);
 	await createSystemPromptsIfNotExists(systemUserId);
 	await migrateSystemPromptModels(db, systemUserId, DEFAULT_SYSTEM_PROMPTS_DATA);
+	await migrateRetiredModelPrompts(db, systemUserId);
 }
 
 main()

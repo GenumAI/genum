@@ -229,3 +229,48 @@ describe("PromptsRepository.commit", () => {
 		expect(data.placeholders).toBe(Prisma.JsonNull);
 	});
 });
+
+describe("PromptsRepository.commitVersionWithModel", () => {
+	// Moving a prompt off a shut-down model must not publish draft edits nobody committed.
+	it("copies the source commit with only the model changed, never reading the draft", async () => {
+		const prisma = {
+			branch: { findFirst: vi.fn(async () => ({ id: 3 })) },
+			promptVersion: { count: vi.fn(async () => 4), create: vi.fn(async () => ({})) },
+			prompt: { findUnique: vi.fn(), findFirst: vi.fn() },
+		};
+		const repo = new PromptsRepository(
+			prisma as unknown as PrismaClient,
+			{} as unknown as SystemRepository,
+			new LanguageModelsRepository(prisma as unknown as PrismaClient),
+		);
+		vi.spyOn(repo, "getPromptCommitCount").mockResolvedValue(4);
+
+		await repo.commitVersionWithModel(
+			10,
+			{
+				value: "committed text",
+				placeholders: null,
+				audit: { rate: 90 },
+				languageModelId: 1,
+			} as never,
+			{ languageModelId: 2, languageModelConfig: { reasoning_effort: "low" } },
+			"Move to gpt-6-luna: gpt-5-mini was shut down on 2026-12-11",
+			7,
+		);
+
+		expect(prisma.prompt.findUnique).not.toHaveBeenCalled();
+		expect(prisma.prompt.findFirst).not.toHaveBeenCalled();
+		expect(prisma.promptVersion.create).toHaveBeenCalledWith({
+			data: expect.objectContaining({
+				branch: { connect: { id: 3 } },
+				value: "committed text",
+				languageModel: { connect: { id: 2 } },
+				languageModelConfig: { reasoning_effort: "low" },
+				placeholders: Prisma.JsonNull,
+				audit: { rate: 90 },
+				author: { connect: { id: 7 } },
+				commitHash: expect.stringMatching(/^[0-9a-f]{64}$/),
+			}),
+		});
+	});
+});
