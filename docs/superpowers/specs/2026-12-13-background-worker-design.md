@@ -1,264 +1,386 @@
-# Background worker, error watchdog and model retirement notices — Design
+# Background worker, failure alerts, model shutdowns and log retention — Design
 
-**Status:** design, awaiting approval
-**Date:** 2026-12-13
+**Status:** design, revision 2, after a builder check, two adversarial reviews and an industry survey. Awaiting approval.
+**Date:** 2026-12-14
 
 ## Why
 
-On 2026-12-11 OpenAI shut down GPT-5 mini and five other models. Customer prompts on them, including rockIT's own mail categorizers, failed for two days before anyone noticed, and nobody was told in advance that the shutdown was coming. The registry knew the date (it showed it in the model selector); nothing acted on it.
+On 2026-12-11 OpenAI shut down GPT-5 mini and five other models. OpenAI had announced it on 2026-06-11. Customer prompts on those models failed for two days, rockIT's own mail categorizers among them. Nobody was warned. Nobody noticed until a person did. The registry knew the date and showed it in the model selector, but nothing acted on it.
 
-Three gaps made that possible, and this design closes them:
+The fix (v1.13.3) moved 76 drafts and 43 productive commits to replacements. Review then showed the move itself degraded some prompts' settings, which is the risk the product owner raised about migrations in general.
 
-1. **Core has no background process at all.** Anything periodic runs outside it. Expired invites, for example, are deleted by an n8n flow with a cron trigger that calls `DELETE /auth/expired-invites` (the admin router, mounted under `/auth`, `routes.ts`). That is an external dependency in production and simply absent on a self-hosted or local instance, where expired invites pile up forever.
-2. **Nobody is told when runs start failing.** An organization whose API prompts fail learns it from its own downstream systems.
-3. **Nobody is told before a model is shut down.** The date is only visible to someone who opens the model selector.
+This design closes five gaps:
 
-A fourth item from the same discussion rides along because it is cheap: **run logs keep full prompt input and output forever**, including the text of customers' emails. If Lab is ever breached, that is the whole history.
+1. **Core has no background process.** Periodic work runs outside it. Expired invites are deleted by an n8n cron flow calling `DELETE /auth/expired-invites`. That is an external dependency in the cloud, and it is simply absent on self-hosted and local instances.
+2. **Nobody is told when runs start failing.**
+3. **Nobody is told before a model is shut down.** The operator is not reminded to act either.
+4. **Moving a prompt to a replacement model can silently change its behaviour,** and nobody sees what changed before it ships.
+5. **Run logs keep prompt input and output forever,** including customers' email text.
 
 ## Goals
 
 - One mechanism for periodic work, inside core, that behaves the same in cloud, self-hosted and `pnpm dev`, with no external scheduler.
-- Organization owners and admins are told when their unattended runs start failing, are reminded at a falling rate while it continues, and are told when it stops.
-- Owners and admins of organizations with prompts on a model are told before the model is shut down, on a fixed schedule, and are told afterwards which prompts were moved.
-- The text of run logs is dropped after 90 days. Counts, tokens, cost and latency are kept, so the dashboard keeps its history.
+- Organization owners and admins hear when their runs keep failing, at a bounded rate, and hear when it stops.
+- Problems only Genum can fix (Genum's own provider keys, Genum's system prompts) go to Genum's operator, once, and not to every affected organization.
+- Organizations with prompts on a model hear about its shutdown 30, 14, 7 and 1 days ahead, on the day, and afterwards with the list of what was moved.
+- The operator is reminded to ship the model's retirement before and after the date, until no prompt is left on it.
+- A prompt is moved to a replacement only by a human-shipped release. Before that release, the operator sees exactly what will change in every prompt's settings and price. The move keeps the author's intent where the new model allows it.
+- Organizations whose Genum quota runs low hear at 80% and at 100%, with "connect your own keys".
+- An operator can choose to drop run text after N days. Metrics are always kept.
 
 ## Non-goals
 
-- **Sending email from core.** Core emits webhook events, as it already does for invites, feedback and account closure. Delivery (n8n today) stays outside, because the webhook is also an integration point. SMTP in core may come later; nothing here should make it harder.
-- **Controlling provider budgets.** A vendor's billing limit is outside our control. We can only notice the errors it causes and say so.
-- **In-app notifications** for these alerts, and per-organization retention settings. Both are possible follow-ups.
-- **A general job queue** (retries of user-facing work, bulk testcase runs). See Approaches.
+- **Sending email from core.** Core posts webhook events, as it already does for invites, feedback and account closure (`services/webhooks/webhooks.ts`). n8n delivers them. The webhook is also an integration point. SMTP in core may come later.
+- **Controlling provider budgets.** A vendor's billing is outside our control. We can only notice its errors.
+- **Automatic, date-driven migration.** See Approaches.
+- **Per-organization migration choice or staged proposals in the UI** (options D and E below). Possible later. Nothing here blocks them.
+- **In-app notifications, per-organization retention, health probes of Genum's keys.**
 
 ## Anti-goals
 
-- **Alert spam.** An email per error, or a reminder every day, gets filtered and then ignored. That would be worse than today's silence, because people would believe they are covered. Every notification here is grouped and rate-limited.
-- **Duplicate alerts after a restart or a deploy.** Throttling state must survive the process.
-- **A worker that slows the API.** Jobs are small I/O. Nothing CPU-heavy runs on the API's event loop.
-- **Deleting data the dashboard needs.** Retention removes text, never metrics.
+- **Alert spam.** An email per error, or one transient 429 among 10,000 successes opening an incident, gets the whole channel filtered. That is worse than silence, because people would believe they are covered.
+- **Duplicate notices after a restart, a deploy, or two replicas.**
+- **A worker that slows the API.**
+- **Deleting data by accident.** Retention removes text only, never metrics. It is off unless an operator turns it on, and shrinking it is loud.
+- **Changing a prompt's behaviour without anyone seeing it first.**
+
+## How the industry does it
+
+These findings were checked against vendor docs in December 2026.
+
+- **Vendors announce and then hard-fail; they do not move customers.** OpenAI gives 6 months' notice for GA models and emails active users. After the date, requests fail. Anthropic gives at least 60 days and returns `404` after. AWS Bedrock has an Active → Legacy → EOL cycle with 6 months of Legacy; "migration will not happen automatically".
+- **Azure OpenAI is the exception.** It auto-upgrades, but it is the customer who chooses, per deployment: upgrade as soon as a new default exists, upgrade at retirement, or never (fail).
+- **Gateways notify, they do not migrate.** LiteLLM emails key owners 30 days and 1 day before a retirement, only if the model had traffic in the last 30 days, and states "LiteLLM does not switch models for you". Vercel AI Gateway offers admin-defined rewrite rules.
+- **Alerting.** Alertmanager defaults are `group_wait` 30 s, `group_interval` 5 m, `repeat_interval` 4 h, with resolve notices. Datadog caps re-notifications and changes the message on repeats. Grafana uses a pending period and "keep firing for" to absorb flapping.
+- **Retention.** Payloads are kept briefly and metrics long. Datadog LLM Observability keeps spans 15 days and metrics 15 months. LangSmith keeps 14 days, extendable to 400. Langfuse keeps everything by default, with per-project retention configurable down to 3 days.
+- **Quota.** Vercel notifies at 50%, 75% and 100%.
+
+The choices below follow the vendors and LiteLLM: notify early, migrate only by a human decision.
 
 ## Approaches
 
+### Where periodic work runs
+
 | | Approach | Trade-off |
 |---|---|---|
-| **A (chosen)** | In-process scheduler in core: a small job registry started with the server, a Postgres lease so that only one replica runs each job, run state in Postgres. | No new infrastructure, no new container, works in `pnpm dev` automatically. Jobs share the API's event loop, so they must stay light. All three jobs here are a query and a webhook. |
-| B | A separate worker process from the same image (`node dist/worker.js`), a second compose service. | Isolation from the API, but every self-hosted operator gains a container to run, and a developer must remember to start it locally. That is the "how does this work on localhost" problem again, only smaller. |
-| C | A Postgres-backed queue library (pg-boss, graphile-worker). | Retries, cron and durable jobs for free, but a new dependency with its own tables. That is too much for three periodic jobs. It is worth revisiting when heavy background work appears. |
+| **A (chosen)** | In-process scheduler in core, one Postgres row per job claiming each time slot | No new infrastructure or container. Works in `pnpm dev` unchanged. Jobs share the API's event loop, so they must stay light. Every job here is a few queries and a webhook. |
+| B | Separate worker process from the same image | Isolates jobs from the API, but every self-hosted operator gains a container, and a developer must remember to start it locally. |
+| C | A Postgres queue library (pg-boss, graphile-worker) | Retries and cron for free, but a dependency and its own tables for four periodic jobs. Worth revisiting when heavy background work appears. |
 
-**A is built so that it can become B without a rewrite:** `WORKER_MODE=inline|off|only` (see below). `only` runs the scheduler without the HTTP server, so the same image can be started as a dedicated worker the day it is needed.
+### How prompts leave a shut-down model
+
+| | Approach | Trade-off |
+|---|---|---|
+| **A (chosen)** | **Manual.** The operator ships `.retired(date, replacement)`, and the deploy's seed moves the prompts. This design adds notices, operator reminders, a config-diff dry run and a corrected mapping. | A human sees the change before it ships. The cost is a step someone can forget; the reminders close that gap. Self-hosted instances move only when they upgrade. |
+| B | Date-driven: on `retiresOn` the worker moves the prompts itself | Nothing is forgotten. But vendors move dates: we would migrate early for nothing. And nobody reviews the change. |
+| C | Runtime alias: a retired model is silently served by its replacement | Stored settings stop matching the model that serves. Cost and logs go to the wrong model. Not auditable. Rejected. |
+| D | Per-organization choice, as Azure does per deployment | The customer decides. Two code paths. A good next step. |
+| E | From T-30, a per-prompt proposal (target, settings diff, price) that the organization accepts or changes. Whatever is still pending is applied at the operator's release. | Least surprise for customers, but needs UI. A good next step. |
+
+**Why A.** The product owner's concern was that a migration changes settings in ways nobody intended. Review confirmed the concern: see "Moving prompts" below. The danger, though, sits in the mapping, not in who triggers it. B runs the same mapping with nobody looking. A keeps a human in front of it. The mapping is fixed here, and the dry run shows every change.
 
 ## Design
 
 ### 1. Scheduler
 
-`apps/core/src/worker/` holds the registry, the runner and one file per job.
+`apps/core/src/worker/`: registry, runner, one file per job.
 
 ```ts
 type Job = {
-  name: string;                       // stable id, also the lease key
-  schedule: { everyMs: number } | { cron: string };  // cron in UTC
+  name: string;          // stable id
+  everyMs: number;       // how often the runner wakes up for it
   timeoutMs: number;
-  run(ctx: { signal: AbortSignal; now: Date }): Promise<void>;
+  run(ctx: { signal: AbortSignal; slot: Date }): Promise<void>;
 };
 ```
 
-- **A `setTimeout` chain, not `setInterval`.** The next run is scheduled when the current one ends, so a slow database can never stack runs. The first run is delayed by a random 0–30 s, so restarts do not fire every job at once.
-- **Cron expressions** ("daily at 09:00 UTC") are parsed with `croner`, which has no dependencies. Interval jobs need no library.
-- **One replica per job.** A Postgres row per job acts as a lease:
+**Claiming a slot, not a lease.**
+- Time is cut into slots of `everyMs`. A replica runs a job only if it wins the job's current slot:
 
-  ```prisma
-  model WorkerJob {
-    name        String    @id
-    lockedBy    String?   // hostname + pid
-    lockedUntil DateTime?
-    lastRunAt   DateTime?
-    lastStatus  String?   // "ok" | "error" | "timeout"
-    lastError   String?
-    lastMs      Int?
-  }
+  ```sql
+  UPDATE "WorkerJob"
+     SET "slot" = $slot, "lockedBy" = $me, "lockedUntil" = now() + $timeout
+   WHERE name = $job
+     AND ("slot" IS NULL OR "slot" < $slot)
+     AND ("lockedUntil" IS NULL OR "lockedUntil" < now())
   ```
 
-  A run starts only if `UPDATE "WorkerJob" SET lockedBy=$me, lockedUntil=now()+timeout WHERE name=$job AND (lockedUntil IS NULL OR lockedUntil < now())` changes a row. *Builder's call, revised from the discussion:* a lease row and not `pg_advisory_lock`, because a session-level advisory lock is held by one connection, and Prisma's pool gives no guarantee that the lock and unlock run on the same connection. The table also answers "did the job run, and when" without reading logs.
-- **Timeout:** each run gets an `AbortSignal` that fires at `timeoutMs`. It is recorded as `timeout`, and the lease simply expires.
-- **Shutdown:** on `SIGTERM`/`SIGINT`, no new run starts. The running one gets up to 10 s to finish, then the process exits. Core has no signal handling today, so this adds it for the HTTP server too.
-- **A job that throws** is logged and recorded as `error`. It never crashes the process. It runs again on its next tick.
-- **`WORKER_MODE`** (new env var in `env.ts`): `inline` (default) runs the scheduler inside the API process. `off` runs no jobs: tests, or an operator who runs a dedicated worker. `only` runs jobs without the HTTP server. Vitest sets `off`.
+  It runs through `$executeRaw`. The row is created on start with `INSERT … ON CONFLICT DO NOTHING`.
+- With N replicas, each slot runs once, not N times. A plain lease would let replica B take the job as soon as A released it, which means N runs per interval.
+- A daily job is "wake hourly, slot = the UTC day", so no cron library is needed.
+
+```prisma
+model WorkerJob {
+  name        String    @id
+  slot        DateTime?
+  lockedBy    String?
+  lockedUntil DateTime?
+  lastRunAt   DateTime?
+  lastStatus  String?   // ok | error | timeout
+  lastError   String?
+  lastMs      Int?
+}
+```
+
+**Runner rules:**
+- A `setTimeout` chain, never `setInterval`, so runs cannot stack. The first run is delayed by a random 0–30 s.
+- A job's `signal` is passed to every outbound call. Webhook posts get an axios `timeout` (10 s) and the signal; today they have no timeout at all. ClickHouse queries get the signal too. A run that exceeds `timeoutMs` is recorded as `timeout`.
+- A job that throws is logged and recorded. It never crashes the process.
+- On `SIGTERM`/`SIGINT`, no new run starts. The current run gets 10 s, then the process exits. Core has no signal handling today; this adds it for the HTTP server too.
+- `WORKER_MODE=inline|off`: `inline` is the default, `off` is for tests and for an operator who wants no jobs. A separate worker process is a later step (Approaches, B).
+- **The worker watches itself.** The failure-alert job also checks `WorkerJob.lastRunAt`. If any job is more than 3 intervals late, the operator is told once.
 
 ### 2. Job: expired invites
 
-`expired-invites`, hourly, calls the existing `db.organization.deleteExpiredInvites()`.
+`expired-invites`, hourly, calls `db.organization.deleteExpiredInvites()`.
 
-`DELETE /auth/expired-invites` stays for one release, so the n8n flow keeps working through the upgrade, and is then removed together with the flow. The release notes say so.
+`DELETE /auth/expired-invites` stays for one release, so the n8n flow keeps working through the upgrade. It is then removed, together with the flow. The release notes say so.
 
-### 3. Job: error watchdog
+### 3. Recording failures so they can be routed
 
-#### What counts
+The failure alerts read ClickHouse `logs`. Today those rows cannot say what kind of failure it was, or whose key was used, and some failures are not logged at all.
 
-Failures of **unattended** runs only: `source = api`. A playground or testcase failure is seen by the person who caused it, and alerting their admins about it would be noise. *Proposal, to confirm.*
+**New columns** (ClickHouse migration):
+- `error_kind LowCardinality(String)`, set where the error is caught.
+- `key_owner LowCardinality(String)`: `genum`, `org` or `custom`, set from where the key came. That is the system key (`getSystemApiKey`), the organization's own key, or a custom provider's key.
 
-Two changes in how errors are recorded are needed before the watchdog can see them:
+The key's origin is used, not `quotaUsed`: on self-hosted, the fallback to the system key reports `quotaUsed: false` (`AccessService.ts:90`).
 
-- **Refusals are not logged today.** A run refused before the vendor is called (retired model, model disabled for the organization, no provider key, which is how a spent Genum quota shows up today: "User API key not found for <vendor>") throws in `resolvePromptRun` before the `try` that logs errors, so ClickHouse never sees it. The watchdog built on logs alone would have missed the 2026-12-11 outage entirely. Those refusals get logged as `log_type = pre`, `log_lvl = ERROR`.
-- **Errors get a kind at write time.** A new `error_kind LowCardinality(String)` column on `logs` (ClickHouse migration). It is set where the error is caught, from the vendor's status and error code where there is one, so the watchdog groups on a value and not on free text:
+| `error_kind` | Meaning |
+|---|---|
+| `model_retired` | refused: the registry marks the model retired |
+| `model_disabled` | refused: the organization disabled the model |
+| `no_provider_key` | refused: no key for the vendor (the organization has none, and its Genum quota is spent) |
+| `provider_billing` | the vendor says the key's account is out of credit or over budget |
+| `provider_auth` | the vendor rejects the key |
+| `provider_model_gone` | the vendor says the model does not exist |
+| `rate_limited` | vendor 429 |
+| `provider_error` | any other vendor error |
+| `other` | everything else |
 
-  | `error_kind` | Source |
-  |---|---|
-  | `model_retired` | registry lifecycle refusal |
-  | `model_disabled` | organization's model restriction |
-  | `no_provider_key` | no key for the vendor: the organization has none and its Genum quota is spent |
-  | `provider_billing` | vendor says the key's account is out of credit or over its budget |
-  | `provider_auth` | vendor rejects the key |
-  | `rate_limited` | vendor 429 |
-  | `provider_error` | any other vendor error |
-  | `other` | everything else |
+Rows written before the migration read as `other`. Which vendor codes map to which kind is left to the builder (see the end).
 
-  Rows written before the migration have `''` and count as `other`.
+**Refusals get logged.** Runs refused before the vendor is called throw before the `try` that logs errors, so ClickHouse never sees them. That covers the retired-model, disabled-model and no-key refusals in `resolvePromptRun`, and `getSystemApiKey` (`AccessService.ts:60`). A failure-alert job reading logs alone would have missed the 2026-12-11 outage entirely. These refusals are now logged with `log_lvl = ERROR` and their kind.
 
-#### Incidents
+### 4. Job: failure alerts
 
-An incident is one open problem for one organization and one `error_kind`.
+`failure-alerts`, every 5 minutes.
+
+**Where an alert goes.** By who can fix it, not by whose log row it is:
+
+| Condition | Incident key | Recipient |
+|---|---|---|
+| `key_owner = genum` and kind is `provider_billing`, `provider_auth` or `provider_model_gone` | `(genum, vendor, kind)`: **one** incident across all organizations | operator |
+| run of a Genum system prompt (system organization) | `(system, vendor, kind)` | operator |
+| everything else, `source = api` only | `(organization, vendor, kind)` | the organization's OWNER and ADMIN |
+
+- While a Genum-key incident for a vendor is open, organization incidents of the same vendor and kind are not notified. Otherwise every organization on the Genum quota would be told about Genum's problem.
+- **Playground and testcase failures are not alerted.** The person who caused them sees them.
+- The mail integration runs through API keys in the customer's organization (`apiv1.controller.ts`), so its failures are `source = api` in that organization. That is correct.
+- **Operator address:** new env `OPS_ALERT_EMAIL`. When it is unset, operator incidents are only logged. The system organization's one member is `SYSTEM_USER`, and `ADMIN_EMAIL` defaults to `admin@admin.com`; neither is a mailbox.
+- **Organization recipients** are OWNER and ADMIN members, minus closed accounts. Those are tombstoned, not deleted, so they are filtered with `isTombstoneEmail` (`erasure/tombstone.ts`).
+
+**Each run:**
+1. Query ClickHouse statelessly over a **10-minute sliding window**, `now − 10 min` to `now`. Group by `(orgId, source, key_owner, vendor, error_kind)`, with error and success counts, the distinct prompt ids (up to 10) and one sample `description`. There is no cursor to persist. Overlapping windows plus incident state make a row counted twice harmless. Writers stamp `timestamp` with their own clock and insert synchronously (`write.ts`), so small clock skew between replicas is absorbed by the window.
+2. **A group opens or extends an incident only above a threshold:** at least 5 errors and at least 20% of the group's runs, or at least 3 errors and no success at all. One 429 among thousands of successes is not an incident.
+3. Notify:
+   - `opened` at once;
+   - `reminder` once a day while errors continue, at most 7 times, then nothing until the incident resolves;
+   - `resolved` once no qualifying window has been seen for 30 minutes.
+
+   After resolution, the next failure opens a new incident.
 
 ```prisma
 model AlertIncident {
   id             Int       @id @default(autoincrement())
-  organizationId Int
+  scope          String    // "org" | "genum" | "system"
+  organizationId Int?      // null for genum/system
+  vendor         String
   kind           String
-  status         String    // "open" | "resolved"
+  status         String    // open | resolved
   firstSeenAt    DateTime
   lastErrorAt    DateTime
   errorCount     Int
   lastNotifiedAt DateTime?
   notifyCount    Int       @default(0)
   resolvedAt     DateTime?
-  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  @@index([organizationId, kind, status])
-}
-
-model WorkerCursor {        // how far a reader has got through an append-only source
-  name String   @id         // "error-watchdog"
-  at   DateTime
+  organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@index([scope, organizationId, vendor, kind, status])
 }
 ```
 
-Adding a relation to `Organization` is fine. Adding one to `User` would trip the erasure closed world (CLAUDE.md), and this design adds none.
+**Delivery:**
+- State is written only after the webhook succeeds. An unset `WEBHOOK_URL` counts as not delivered: `webhooks.send` returns silently today, and that must not read as "sent".
+- A failed webhook is retried on the next run, for up to 24 hours, then dropped and logged.
+- If the process dies between the post and the write, the event is sent again. Every event carries `alertId = "<incidentId>-<notifyCount>"`. **The n8n flow must drop a repeated `alertId`.** That is part of the n8n work, not optional.
 
-#### Each tick (every minute)
-
-1. Read the cursor. If it is older than 1 hour, use `now − 1 h`: after a long outage of core itself we alert on the present, not on history.
-2. Query ClickHouse for `log_lvl = 'ERROR' AND source = 'api' AND timestamp > cursor AND timestamp <= now − 30 s`, grouped by `orgId, error_kind`, with a count, the last timestamp, the distinct prompt ids and one sample `description` per group. The 30 s gap allows for insert lag. Without it, rows inserted late would fall behind the cursor and never be counted.
-3. For each group, open a new incident or update the open one (`lastErrorAt`, `errorCount`).
-4. For each open incident, notify if it is due:
-   - First notification at once.
-   - Then, while errors continue, reminders after 30 min, 1 h, 4 h and 24 h, and every 24 h after that. Reminder *n* is due when `now − lastNotifiedAt ≥ step[n]`.
-   - A reminder is sent only if new errors arrived since the last notification.
-5. An open incident with no errors for **30 minutes** is resolved and a "resolved" event is sent. Resolving at the first quiet minute would make a flapping problem send "broken / fixed / broken" mail. After resolution, the next failure opens a new incident, which notifies at once.
-6. Advance the cursor to `now − 30 s`.
-
-State is written **after** the webhook succeeds. `webhooks.send` returns without error when `WEBHOOK_URL` is unset; that case counts as not delivered, so an instance without a webhook never marks anything as sent. If the webhook fails, nothing is marked, and the notification is retried on the next tick. If the process dies between the webhook and the write, the next tick sends it again. Every event therefore carries `alertId = "<incidentId>-<notifyCount>"`, so the receiver can drop a duplicate. Delivery is at least once.
-
-#### The system organization
-
-Failures of Genum's own system prompts (the mail plugins that ran out of budget the same week) belong to Genum's operator, not to an organization's admins. Incidents for the system organization go to `ADMIN_EMAIL`.
-
-#### Webhook events
+**Load.** `logs` is ordered by `(orgId, project_id, timestamp)`, so a cross-organization time window scans the current month's partition. The builder measures this on a production-sized table. If it is too slow, add a minmax skip index on `timestamp`, or a small `log_errors` table fed by a materialized view.
 
 ```ts
 | { type: "orgAlert"; data: {
-    alertId: string;            // dedupe key
+    alertId: string;
     event: "opened" | "reminder" | "resolved";
-    organization: { id: number; name: string };
-    recipients: string[];       // OWNER + ADMIN emails; ADMIN_EMAIL for the system org
-    kind: ErrorKind;
+    scope: "org" | "genum" | "system";
+    organization?: { id: number; name: string };
+    recipients: string[];
+    vendor: string; kind: ErrorKind;
     firstSeenAt: string; lastErrorAt: string;
-    errorCount: number;         // since the incident opened
-    prompts: { id: number; name: string; projectId: number }[];  // up to 10
-    sample: string;             // one error message, truncated to 500 chars
+    errorCount: number; successCount: number;   // in the latest window
+    prompts: { id: number; name: string; projectId: number }[];  // ≤ 10
+    sample: string;      // one error message, ≤ 500 chars, never prompt input
     stage: string;
   } }
 ```
 
-`sample` is a vendor's or our own error message. It can contain a fragment of the request, so it is truncated, and it is never the prompt input.
+### 5. Genum quota notices
 
-### 4. Job: model retirement notices
+No polling: the threshold is crossed at the moment of a charge.
 
-`model-lifecycle`, daily at 09:00 UTC.
+- **`chargeQuota` becomes atomic.** Today it reads the balance and then writes the new one (`OrganizationRepository.ts:343`), so concurrent runs lose charges. It becomes one `UPDATE "OrganizationQuota" SET balance = GREATEST(balance - $x, 0) … RETURNING balance` that also returns the old balance.
+- **`OrganizationQuota` gains `grantedAmount`** (what the organization was given; $5 for personal organizations today) **and `notifiedLevel`** (0, 80 or 100). `notifiedLevel` resets to 0 whenever the balance goes up.
+- After a charge, if the used share crossed 80% or 100% and `notifiedLevel` is below that level, a `quotaNotice` event goes to OWNER and ADMIN, and `notifiedLevel` is set.
+- The 100% notice says what happens next ("runs on the Genum key stop; connect your own key"). The `no_provider_key` failures that follow are not alerted separately while the 100% notice is less than 7 days old.
 
-The registry already holds `deprecated(retiresOn)` and `retired(retiredOn, replacement)`. For each registry model whose `retiresOn` is in **30, 14, 7 or 1 days, or today**, find the organizations with a prompt on it (draft or productive commit), and send each organization **one** event for that day, listing every model due.
+```ts
+| { type: "quotaNotice"; data: {
+    noticeId: string;              // "<orgId>-<level>-<grant timestamp>"
+    level: 80 | 100;
+    organization: { id: number; name: string };
+    recipients: string[];
+    granted: number; remaining: number;
+    stage: string;
+  } }
+```
 
-- **Milestones:** 30, 14, 7, 1, 0 days. Big providers announce and then send a few reminders that get closer together. Daily mail in the last days is spam. 3 and 2 days were considered and dropped: 7 and 1 already bracket them.
-- **Missed milestones are not caught up.** A model announced 10 days out gets the 7-day notice first, not three notices at once. A notice is sent for the most recent milestone that is due and has not yet been sent, and only while the next one is not due yet.
-- **Exactly once:**
+### 6. Model shutdowns
 
-  ```prisma
-  model ModelNotice {
-    organizationId Int
-    vendor         String
-    modelName      String
-    date           String    // the retiresOn / retiredOn the notice announced
-    milestone      Int       // days before; 0 = shutdown day; -1 = prompts moved
-    sentAt         DateTime  @default(now())
-    @@id([organizationId, vendor, modelName, date, milestone])
-  }
-  ```
+#### 6a. Notices to organizations: job `model-lifecycle`, daily
 
-- **A moved date restarts the schedule.** Vendors move deprecation dates (`builder.ts` says so). The date is part of the key, so when `retiresOn` changes, the milestones of the new date are sent again, and a notice to an organization that already heard the old date says that the date changed (`previousDate` in the event). *Builder's call.*
-- **After the move.** The seed's `migrateRetiredModelPrompts` (v1.13.3) moves prompts off a retired model on deploy. It now also records each move it makes (`RetiredModelMove`: organization, prompt, from, to, at). The next run of this job sends one "your prompts were moved" event per organization (milestone `-1`), listing each prompt and its new model, and marks those moves notified. This is the notice that matters most: the prompts now answer differently and cost differently.
+- For each registry model whose `retiresOn` is 30, 14, 7 or 1 days away, or today, find the organizations with a prompt on it: a draft or a productive commit. Each organization gets **one** event that day, listing every model due.
+- **Only the latest milestone that is due is sent.** A model announced 10 days out gets the 7-day notice and no catch-up.
+- **A moved date restarts the milestones,** because the date is part of the key.
+- **Wording on the day:** "the vendor shuts this down today". A `deprecated` model still runs in Genum until the operator ships `.retired(...)`.
+
+```prisma
+model ModelNotice {
+  organizationId Int
+  vendor         String
+  modelName      String
+  date           String    // the date this notice announced
+  milestone      Int       // days before; 0 = the day; -1 = prompts moved
+  sentAt         DateTime  @default(now())
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  @@id([organizationId, vendor, modelName, date, milestone])
+}
+```
+
+**"Your prompts were moved."** The seed's migration records each move in `RetiredModelMove` (organization, prompt, draft or commit, from, to, settings diff, at). It is unique on (prompt, from, to, target), so concurrent seeds cannot double-record. The next run of this job sends one event per organization with the list and the settings that changed, then marks the moves as notified. **The v1.13.3 moves are not backfilled** (product decision).
 
 ```ts
 | { type: "modelLifecycleNotice"; data: {
-    noticeId: string;           // "<orgId>-<date>"
+    noticeId: string;            // "<orgId>-<day>"
     organization: { id: number; name: string };
-    recipients: string[];       // OWNER + ADMIN
+    recipients: string[];
     models: {
       vendor: string; name: string; displayName: string;
-      status: "deprecated" | "retired";
-      date: string; previousDate?: string; daysLeft: number;
+      status: "deprecated" | "retired"; date: string; daysLeft: number;
       replacement?: { name: string; displayName: string };
-      prompts: { id: number; name: string; projectId: number; movedTo?: string }[];
+      prompts: { id: number; name: string; projectId: number;
+                 movedTo?: string; changed?: string[] }[];   // ≤ 50, then a count
     }[];
     stage: string;
   } }
 ```
 
-### 5. Log retention (no worker)
+#### 6b. Reminders to the operator, in the same job
 
-The text and the metrics of a run are columns of the same row in ClickHouse `logs`. A **column TTL** clears text after 90 days and leaves the row:
+To `OPS_ALERT_EMAIL`:
+- 7 days before `retiresOn`: "X shuts down in 7 days. N prompts in M organizations are on it. Ship `.retired(...)` with a replacement."
+- From the date onwards, **daily while any prompt is still on the model**: "X shut down on D. N prompts still on it."
+- **At once, when `provider_model_gone` errors appear for a model the registry still calls current or deprecated.** The vendor has shut it down, maybe earlier than announced. This works whichever way the vendor moves the date.
 
-```sql
-ALTER TABLE {{DB_NAME}}.logs
-    MODIFY COLUMN in String TTL toDateTime(timestamp) + INTERVAL 90 DAY,
-    MODIFY COLUMN out String TTL toDateTime(timestamp) + INTERVAL 90 DAY,
-    MODIFY COLUMN description Nullable(String) TTL toDateTime(timestamp) + INTERVAL 90 DAY,
-    ...;
-```
+#### 6c. Moving prompts: the seed migration, corrected
 
-The same applies to the text columns of `trace_spans` (`input`, `output`, `tool_args`, `tool_result`, `tool_error`) and to any other column that holds prompt or customer content (placeholder values, `memory_key`). The builder lists them from the current schema. The existing data is cleared by `MATERIALIZE TTL`, which rewrites old partitions once and can take a while on a large table. ClickHouse applies TTL during merges, so the work is spread out and needs no job.
+The trigger stays a release with `.retired(date, replacement)`, which the deploy's seed applies (`seed/retired-models.ts`, v1.13.3). Review found these faults in how it changes settings. They are fixed before the next shutdown.
 
-`tokens_*`, `cost`, `response_ms`, `model`, `vendor`, ids and timestamps are untouched, so every dashboard query keeps working over the full history. The logs list shows a row older than 90 days with "content expired" instead of empty input and output.
+`validateAndSanitizeConfig` was written to repair a config, not to translate one between models. The migration gets its own translation step:
 
-90 days is a constant in the migration. A per-organization setting is a non-goal: a TTL is per table, and making it per organization would mean a worker that rewrites rows, which this design avoids.
+| Today | Fixed |
+|---|---|
+| A number out of the new range resets to the default. For `max_tokens` that is the maximum, so the author's output cap disappears. | Clamp to the nearest bound. |
+| An enum value the new model lacks resets to the default (`gemini-3-flash-preview` defaults to reasoning `high`). | Take the nearest allowed level in the source model's order, e.g. `minimal` becomes `low`. |
+| A non-reasoning prompt moved to a reasoning model gets the default effort (`medium` or `high`). | The lowest effort the target offers (`none` if allowed, else `low`). |
+| Parameters the target lacks vanish silently. | Still dropped, but recorded in the diff and in the move record. |
+| Replacement may be a lower tier: `gpt-5-pro` ($15/$120) and `o3-pro` to `gpt-6.1-sol` ($2/$10). | The registry refuses, at test time, a replacement whose input or output price is below a third of the source's, or a `preview` model, unless the entry is marked `allowDowngrade`. |
+| Ignores organization-level disabled models; the prompt moves onto a model its organization blocks. | That prompt is not moved. It is listed in the dry run and in the operator reminder. |
+| Draft update and commit are separate writes; two replicas starting together can both commit. | Each prompt's moves happen in one transaction. The migration runs under a Postgres advisory lock (`pg_try_advisory_xact_lock` inside one transaction per prompt), and the existence of a newer commit on the target is re-checked inside it. |
+| A replacement that is itself retired strands the prompt. | Follow the chain to the first non-retired model, and refuse a cycle at test time. |
+
+**Out of scope, listed in the dry run:** custom-provider models (never retired by the registry), branches other than master, and testcases whose `expectedOutput` came from the old model.
+
+**Dry run with the diff.** `report:retired-models` already exists. It now prints, per prompt and per draft or commit:
+- the target model;
+- each setting dropped, clamped or remapped (e.g. `temperature: 0.2 → (dropped)`, `reasoning_effort: — → none`, `max_tokens: 100000 → 32768`);
+- the price change per 1M tokens, input and output;
+- the prompts that will **not** move, and why.
+
+That printout is what the operator reads before shipping the release. It is where the configuration conflicts become visible.
+
+### 7. Log retention
+
+Off by default.
+
+- **`LOG_CONTENT_RETENTION_DAYS`**, integer 7–3650, unset meaning keep forever. Core refuses to start with a value outside that range.
+- **Applied by a worker job (`log-retention`, daily), not at startup.** ClickHouse migrations are static SQL, so the env value cannot live in one. And `MODIFY COLUMN … TTL` starts a background rewrite of every part (`materialize_ttl_after_modify=1`), which must not be queued again on every boot by every replica.
+- The job reads each content column's current TTL from `system.columns` and alters only on a difference. It sets the TTL with `MODIFY COLUMN <name> TTL …`, without restating the type, because the types differ between tables.
+- **Columns:** `logs.in`, `out`, `description`, `memory_key`, the placeholder values; and `trace_spans.input`, `output`, `tool_args`, `tool_result`, `tool_error`. The builder confirms the list against the current schema.
+- **Shrinking is loud and final.** Lowering the value deletes text that is not coming back; `REMOVE TTL` restores nothing. The job logs a warning naming the old and new values and how many rows are affected, and the release notes and `.env.example` say so.
+- Metrics columns (`tokens_*`, `cost_*`, `response_ms`, `model`, `vendor`, ids, `timestamp`) are never touched. The dashboard keeps its full history.
+- **"Content expired" in the UI** is derived from the row's age and a stored retention epoch (the value and when it took effect). An expired column reads back as `''`, which is indistinguishable from a genuinely empty output.
+- **Content search** (`where.builder.ts`) cannot match expired rows. The logs page says so when retention is on.
 
 ## Delivery order
 
-Independent pull requests, each shippable on its own:
+Independent pull requests:
 
-1. **Log retention:** ClickHouse migration and the "content expired" label. Needs no worker, so it can go first.
-2. **Scheduler and expired-invites job,** with `WORKER_MODE`, the lease table and signal handling.
-3. **Error kinds:** the `error_kind` column, classification in the providers, logging of pre-flight refusals.
-4. **Error watchdog,** with incidents, cursor and `orgAlert` webhook.
-5. **Model retirement notices,** with `ModelNotice`, move records and `modelLifecycleNotice` webhook.
+1. **Migration mapping fix and diff in the dry run** (section 6c). It needs no worker, protects the next shutdown, and should land first.
+2. **Scheduler and expired-invites job:** section 1, `WorkerJob`, signal handling, webhook timeouts.
+3. **Failure recording:** `error_kind`, `key_owner`, logging of refusals.
+4. **Failure alerts:** section 4, and `OPS_ALERT_EMAIL`.
+5. **Model notices and operator reminders:** section 6a/6b, `ModelNotice`, `RetiredModelMove`.
+6. **Quota:** atomic charge, `grantedAmount`, notices.
+7. **Log retention:** section 7.
 
-An n8n flow that turns `orgAlert` and `modelLifecycleNotice` into email is needed for 4 and 5 to reach anyone. It is outside this repository.
+**Outside this repository:** n8n flows that turn `orgAlert`, `quotaNotice` and `modelLifecycleNotice` into email and drop repeated ids.
 
-## Decisions to confirm
+## Follow-ups from the v1.13.3 move, not part of this design
 
-- **Only `source = api` failures alert.** Playground and testcase failures are seen by their author.
-- **System organization incidents go to `ADMIN_EMAIL`.**
-- **Retention is 90 days, for every organization.**
-- **The admin endpoint stays one release** after the job replaces it.
+- Some prompts were moved with degraded settings. Check them by hand:
+  - productive commits 146 and 846 (`gpt-4.1-nano`): temperature and `max_tokens` dropped, reasoning on;
+  - drafts 785 (`gpt-4.1-nano`) and 1132 (`gpt-5-pro`, tier drop);
+  - Gemini drafts 172, 270 and 492: reasoning now `high`.
+- OpenAI named `gpt-6.2-sol` and `gpt-6.1-terra` as successors for the 2026-12-11 models. Neither is in the registry. Add them if they are available, and revisit the flagship replacements.
+
+## Decided in discussion
+
+- Emails go out as webhooks, delivered by n8n.
+- Prompts are moved by a human-shipped release (A). D and E are possible later.
+- Alerts are routed by key owner. Problems on Genum's key go to the operator once.
+- Quota notices at 80% and 100%.
+- Retention is set by an env value, 7–3650, off by default.
+- No notice is sent after the fact for the v1.13.3 moves.
+
+## Calls made in this design (check while reading)
+
+- Only `source = api` failures alert organizations.
+- Alert threshold: ≥ 5 errors and ≥ 20% in 10 minutes, or ≥ 3 errors with no success. Daily reminders, at most 7. Resolved after 30 minutes quiet.
+- Operator address `OPS_ALERT_EMAIL`. When it is unset, operator alerts are only logged.
+- Tier guard: a replacement priced below a third of the source, or a preview model, needs `allowDowngrade`.
+- `DELETE /auth/expired-invites` is kept for one release.
 
 ## Left to the builder
 
-- The exact vendor error codes behind each `error_kind`, per provider.
-- The list of content columns for the TTL.
-- Where `WORKER_MODE=only` starts in `server.ts` versus a separate `worker.ts` entry point.
-- Log format of job runs.
+- The vendor error codes behind each `error_kind`, per provider.
+- The exact list of content columns for retention.
+- Whether the failure-alert query needs an index or a materialized view, measured on a production-sized table.
+- The log format for job runs.
