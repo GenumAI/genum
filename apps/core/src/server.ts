@@ -16,6 +16,9 @@ import { initializeSentry } from "@/services/sentry/init";
 import { corsOptions } from "@/utils/cors";
 import { errorHandler } from "@/utils/errorHandler";
 import { VERSION } from "@/constants/VERSION";
+import { startWorker } from "./worker/runner";
+import { jobs } from "./worker/jobs";
+import { installShutdown } from "./worker/shutdown";
 
 // Initialize Sentry instrumentation BEFORE creating Express app
 initializeSentry();
@@ -79,7 +82,7 @@ app.use(errorHandler);
 // Note: Database and ClickHouse initialization should be done via `pnpm run db-init` before starting the server
 initSystemPromptsConfig()
 	.then(() => {
-		app.listen(env.CORE_PORT, () => {
+		const server = app.listen(env.CORE_PORT, () => {
 			console.log(
 				[
 					`----SERVER IS RUNNING----`,
@@ -89,6 +92,9 @@ initSystemPromptsConfig()
 				].join("\n"),
 			);
 		});
+
+		const worker = env.WORKER_MODE === "inline" ? startWorker(jobs) : { stop: async () => {} };
+		installShutdown(server, worker);
 	})
 	.catch((error) => {
 		console.error("Failed to initialize system prompts config:", error);
