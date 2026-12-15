@@ -40,11 +40,14 @@ export class WorkerJobsRepository {
 		return count === 1;
 	}
 
-	/** Record the run and release the lock, but only if this replica still holds it. */
-	public async finish(name: string, me: string, result: WorkerJobResult): Promise<void> {
+	/**
+	 * Record the run and release the lock, but only if this replica still holds it.
+	 * Returns false when the row did not match, i.e. the lock was taken over meanwhile.
+	 */
+	public async finish(name: string, me: string, result: WorkerJobResult): Promise<boolean> {
 		const error =
 			result.status === "ok" ? null : (result.error ?? "").slice(0, MAX_ERROR_LENGTH) || null;
-		await this.prisma.$executeRaw`
+		const count = await this.prisma.$executeRaw`
 			UPDATE "WorkerJob"
 			SET "lastRunAt" = now(),
 				"lastStatus" = ${result.status},
@@ -53,5 +56,6 @@ export class WorkerJobsRepository {
 				"lockedBy" = NULL,
 				"lockedUntil" = NULL
 			WHERE "name" = ${name} AND "lockedBy" = ${me}`;
+		return count === 1;
 	}
 }

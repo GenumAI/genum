@@ -71,6 +71,13 @@ describe("WorkerJobsRepository", () => {
 			expect(values).toContain(null);
 		});
 
+		it("returns whether its row matched", async () => {
+			prisma.$executeRaw.mockResolvedValueOnce(1);
+			expect(await repo.finish("job", "me", { status: "ok", ms: 1 })).toBe(true);
+			prisma.$executeRaw.mockResolvedValueOnce(0);
+			expect(await repo.finish("job", "me", { status: "ok", ms: 1 })).toBe(false);
+		});
+
 		it("truncates the error to 2000 characters", async () => {
 			prisma.$executeRaw.mockResolvedValue(1);
 			await repo.finish("job", "me", { status: "error", ms: 1, error: "x".repeat(5000) });
