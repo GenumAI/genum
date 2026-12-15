@@ -298,4 +298,45 @@ describe("price context", () => {
 		expect(long.prompt).toBe(prompt * 2);
 		expect(long.completion).toBe(completion * 1.5);
 	});
+	// [name, prompt, completion, cacheRead, cacheWrite] as listed on OpenAI's model pages.
+	const OPENAI_LISTED: [string, number, number, number | undefined, number | undefined][] = [
+		["gpt-6.3-astra", 8, 40, 0.4, 10],
+		["gpt-6.2-astra", 8, 40, 0.4, 10],
+		["gpt-6.2-sol", 2, 10, 0.1, 2.5],
+		["gpt-6.1-terra", 1, 5, 0.05, 1.25],
+		["gpt-6-sol", 2, 10, 0.2, 2.5],
+		["gpt-5.6-sol", 5, 30, 0.5, 6.25],
+		["gpt-5.4-pro", 30, 180, undefined, undefined],
+		["gpt-5.2-pro", 21, 168, undefined, undefined],
+	];
+
+	it.each(OPENAI_LISTED)(
+		"lists %s at OpenAI's published price",
+		(name, promptPrice, completionPrice, cacheReadPrice, cacheWritePrice) => {
+			const listed = ALL_MODELS.find((m) => m.vendor === AiVendor.OPENAI && m.name === name);
+
+			expect(listed).toBeDefined();
+			expect(listed).toMatchObject({ promptPrice, completionPrice });
+			expect(listed?.cacheReadPrice).toBe(cacheReadPrice);
+			expect(listed?.cacheWritePrice).toBe(cacheWritePrice);
+		},
+	);
+
+	it.each([
+		["gpt-6.3-astra", 16, 60, 0.8, 20],
+		["gpt-6.2-astra", 16, 60, 0.8, 20],
+		["gpt-6.2-sol", 4, 15, 0.2, 5],
+		["gpt-6.1-terra", 2, 7.5, 0.1, 2.5],
+		["gpt-6-sol", 4, 15, 0.4, 5],
+		["gpt-5.4-pro", 60, 270, 60, 60],
+	])("%s bills a 300K-token prompt at the long-context rate", (name, p, c, cr, cw) => {
+		const listed = ALL_MODELS.find((m) => m.vendor === AiVendor.OPENAI && m.name === name);
+		if (!listed) throw new Error(`${name} is not registered`);
+
+		const long = getEffectivePrices(listed, { at: new Date(), inputTokens: 300_000 });
+		const short = getEffectivePrices(listed, { at: new Date(), inputTokens: 272_000 });
+
+		expect(long).toEqual({ prompt: p, completion: c, cacheRead: cr, cacheWrite: cw });
+		expect(short.prompt).toBe(p / 2);
+	});
 });

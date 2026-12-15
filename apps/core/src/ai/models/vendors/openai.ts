@@ -5,10 +5,21 @@ import type { BuiltModel, ListedPrices } from "../builder";
 const OPENAI_RESPONSE_FORMAT = ["text", "json_object", "json_schema"] as const;
 const DEFAULT_RESPONSE_FORMAT = "text" as const;
 
-const GPT_6_LONG_CONTEXT_ABOVE = 272_000;
-const GPT_6_LONG_CONTEXT = { prompt: 2, completion: 1.5 };
+const LONG_CONTEXT_ABOVE = 272_000;
+const LONG_CONTEXT = { prompt: 2, completion: 1.5 };
 const GPT_6_ASTRA: ListedPrices = { prompt: 10, completion: 50, cacheRead: 1, cacheWrite: 12.5 };
 const GPT_6_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+/** GPT-6.2 Astra and GPT-6.3 Astra list the same prices. */
+const GPT_6_2_ASTRA: ListedPrices = { prompt: 8, completion: 40, cacheRead: 0.4, cacheWrite: 10 };
+const GPT_6_2_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+const GPT_6_1_TERRA: ListedPrices = { prompt: 1, completion: 5, cacheRead: 0.05, cacheWrite: 1.25 };
+/** The original GPT-6 Sol caches at 10% of input, twice what GPT-6.1 Sol charges. */
+const GPT_6_SOL_ORIGINAL: ListedPrices = {
+	prompt: 2,
+	completion: 10,
+	cacheRead: 0.2,
+	cacheWrite: 2.5,
+};
 const GPT_6_LUNA: ListedPrices = {
 	prompt: 0.1,
 	completion: 0.5,
@@ -222,6 +233,18 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.tools()
 		.build(),
 
+	model("gpt-5.2-pro", AiVendor.OPENAI)
+		.displayName("GPT-5.2 pro")
+		.description(
+			"Previous pro model for professional work that produces smarter and more precise responses.",
+		)
+		.pricing({ prompt: 21, completion: 168 })
+		.limits(400_000, 128_000)
+		.reasoningEffort(["medium", "high", "xhigh"], "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
 	model("gpt-5.4", AiVendor.OPENAI)
 		.displayName("GPT-5.4")
 		.description("A more affordable model for coding and professional work.")
@@ -256,6 +279,20 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.tools()
 		.build(),
 
+	model("gpt-5.4-pro", AiVendor.OPENAI)
+		.displayName("GPT-5.4 pro")
+		.description("Version of GPT-5.4 that produces smarter and more precise responses.")
+		.pricing(
+			{ prompt: 30, completion: 180 },
+			// Above 272K input tokens: 2x input and 1.5x output for the full request.
+			longContextPricing({ prompt: 30, completion: 180 }, LONG_CONTEXT_ABOVE, LONG_CONTEXT),
+		)
+		.limits(1_050_000, 128_000)
+		.reasoningEffort(["medium", "high", "xhigh"], "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
 	model("gpt-5.5", AiVendor.OPENAI)
 		.displayName("GPT-5.5")
 		.description("A new class of intelligence for coding and professional work.")
@@ -281,10 +318,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 
 	model("gpt-5.6-sol", AiVendor.OPENAI)
 		.displayName("GPT-5.6 Sol")
-		.description(
-			"OpenAI's frontier model for complex professional work. Listed at its standard price; OpenAI is running a promotion of $4.00/$20.00 per 1M tokens through at least November 21, 2026.",
-		)
-		.pricing({ prompt: 5, completion: 30 })
+		.description("OpenAI's frontier model for complex professional work.")
+		.pricing({ prompt: 5, completion: 30, cacheRead: 0.5, cacheWrite: 6.25 })
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
 		.verbosity(["low", "medium", "high"], "medium")
@@ -321,10 +356,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6-astra", AiVendor.OPENAI)
 		.displayName("GPT-6 Astra")
 		.description("OpenAI's flagship model and its recommended starting point.")
-		.pricing(
-			GPT_6_ASTRA,
-			longContextPricing(GPT_6_ASTRA, GPT_6_LONG_CONTEXT_ABOVE, GPT_6_LONG_CONTEXT),
-		)
+		.pricing(GPT_6_ASTRA, longContextPricing(GPT_6_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		// The model page lists these levels and no default; medium is OpenAI's usual one.
 		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
@@ -335,10 +367,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6.1-sol", AiVendor.OPENAI)
 		.displayName("GPT-6.1 Sol")
 		.description("Balances GPT-6 intelligence against cost.")
-		.pricing(
-			GPT_6_SOL,
-			longContextPricing(GPT_6_SOL, GPT_6_LONG_CONTEXT_ABOVE, GPT_6_LONG_CONTEXT),
-		)
+		.pricing(GPT_6_SOL, longContextPricing(GPT_6_SOL, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
 		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
@@ -348,12 +377,71 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6-luna", AiVendor.OPENAI)
 		.displayName("GPT-6 Luna")
 		.description("The cheapest GPT-6 model, for cost-sensitive high-volume workloads.")
-		.pricing(
-			GPT_6_LUNA,
-			longContextPricing(GPT_6_LUNA, GPT_6_LONG_CONTEXT_ABOVE, GPT_6_LONG_CONTEXT),
-		)
+		.pricing(GPT_6_LUNA, longContextPricing(GPT_6_LUNA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
+	model("gpt-6-sol", AiVendor.OPENAI)
+		.displayName("GPT-6 Sol")
+		.description("Built to power complex coding and agentic workflows.")
+		.pricing(
+			GPT_6_SOL_ORIGINAL,
+			longContextPricing(GPT_6_SOL_ORIGINAL, LONG_CONTEXT_ABOVE, LONG_CONTEXT),
+		)
+		.limits(1_050_000, 128_000)
+		// The model page lists these levels and `medium` as the default.
+		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
+	model("gpt-6.1-terra", AiVendor.OPENAI)
+		.displayName("GPT-6.1 Terra")
+		.description(
+			"A fast, efficient model for visual reasoning, precise computer use, and clear, natural writing.",
+		)
+		.pricing(GPT_6_1_TERRA, longContextPricing(GPT_6_1_TERRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.limits(1_050_000, 128_000)
+		// The model page lists these levels and `medium` as the default.
+		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
+	model("gpt-6.2-astra", AiVendor.OPENAI)
+		.displayName("GPT-6.2 Astra")
+		.description("A reasoning model for coding, computer use, and document editing.")
+		.pricing(GPT_6_2_ASTRA, longContextPricing(GPT_6_2_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.limits(1_050_000, 128_000)
+		// The model page lists no levels and says only that `none` is rejected; these are the levels
+		// GPT-6.3 Astra lists, and medium is OpenAI's usual default.
+		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
+	model("gpt-6.2-sol", AiVendor.OPENAI)
+		.displayName("GPT-6.2 Sol")
+		.description("Our go-to model for everyday work, from coding to powering agents at scale.")
+		.pricing(GPT_6_2_SOL, longContextPricing(GPT_6_2_SOL, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.limits(1_050_000, 128_000)
+		// The model page lists no levels and says only that `none` is rejected; these are the levels
+		// GPT-6.3 Astra lists, and medium is OpenAI's usual default.
+		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
+		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
+		.tools()
+		.build(),
+
+	model("gpt-6.3-astra", AiVendor.OPENAI)
+		.displayName("GPT-6.3 Astra")
+		.description("Our flagship model for your hardest projects.")
+		.pricing(GPT_6_2_ASTRA, longContextPricing(GPT_6_2_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.limits(1_050_000, 128_000)
+		// The model page lists these levels and no default; medium is OpenAI's usual one.
+		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
 		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
 		.tools()
 		.build(),
