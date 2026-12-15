@@ -1,6 +1,7 @@
 import { AiVendor, type PrismaClient } from "@/prisma";
 import type { Prisma } from "@/prisma";
 import { ModelConfigService } from "../../ai/models/modelConfigService";
+import { getModelLifecycle } from "../../ai/models/lifecycle";
 import type { LanguageModelData } from "../seed/models";
 import type { ModelConfigParameters } from "@/ai/models/types";
 
@@ -18,6 +19,10 @@ export type NewPromptModelOverride = {
 	languageModelId: number;
 	languageModelConfig: ModelConfigParameters;
 };
+
+// New prompts start here. gpt-6.1-terra is gpt-4o's replacement; lifecycle.test.ts fails if the
+// registry ever withdraws it, so the default cannot silently become a deprecated model again.
+export const DEFAULT_MODEL = { vendor: AiVendor.OPENAI, name: "gpt-6.1-terra" } as const;
 
 export class LanguageModelsRepository {
 	private prisma: PrismaClient;
@@ -37,21 +42,19 @@ export class LanguageModelsRepository {
 			return this.defaultLanguageModel;
 		}
 
-		// search model by ID=1 (default in Prisma schema)
-		// if not found, search by name and vendor as fallback
-		let model = await this.prisma.languageModel.findUnique({
-			where: { id: 1 },
+		// Resolved by name, never by id: id 1 is whatever the first seed inserted, which is now a
+		// deprecated model.
+		let model = await this.prisma.languageModel.findFirst({
+			where: { ...DEFAULT_MODEL, apiKeyId: null },
 		});
 
-		// Fallback: search by name and vendor (in case ID changed)
+		// Missing row: the first OpenAI system model the vendor is not withdrawing.
 		if (!model) {
-			model = await this.prisma.languageModel.findFirst({
-				where: {
-					vendor: AiVendor.OPENAI,
-					name: "gpt-4o",
-					apiKeyId: null,
-				},
+			const candidates = await this.prisma.languageModel.findMany({
+				where: { vendor: DEFAULT_MODEL.vendor, apiKeyId: null },
+				orderBy: { id: "asc" },
 			});
+			model = candidates.find((m) => getModelLifecycle(m) === null) ?? null;
 		}
 
 		if (!model) {
