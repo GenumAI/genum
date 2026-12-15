@@ -8,6 +8,12 @@ export type WorkerJobResult = {
 	error?: string;
 };
 
+/**
+ * The columns are TIMESTAMP(3) without a time zone and Prisma reads them as UTC, so every
+ * `now()` here is taken `AT TIME ZONE 'UTC'`. A bare `now()` is a timestamptz that Postgres
+ * casts through the session time zone, which stores local time on a non-UTC server and
+ * shifts `lockedUntil` and `lastRunAt` by the zone offset.
+ */
 export class WorkerJobsRepository {
 	private prisma: PrismaClient;
 
@@ -33,10 +39,10 @@ export class WorkerJobsRepository {
 			UPDATE "WorkerJob"
 			SET "slot" = ${slot},
 				"lockedBy" = ${me},
-				"lockedUntil" = now() + (${timeoutMs} * interval '1 millisecond')
+				"lockedUntil" = (now() AT TIME ZONE 'UTC') + (${timeoutMs} * interval '1 millisecond')
 			WHERE "name" = ${name}
 				AND ("slot" IS NULL OR "slot" < ${slot})
-				AND ("lockedUntil" IS NULL OR "lockedUntil" < now())`;
+				AND ("lockedUntil" IS NULL OR "lockedUntil" < (now() AT TIME ZONE 'UTC'))`;
 		return count === 1;
 	}
 
@@ -49,7 +55,7 @@ export class WorkerJobsRepository {
 			result.status === "ok" ? null : (result.error ?? "").slice(0, MAX_ERROR_LENGTH) || null;
 		const count = await this.prisma.$executeRaw`
 			UPDATE "WorkerJob"
-			SET "lastRunAt" = now(),
+			SET "lastRunAt" = (now() AT TIME ZONE 'UTC'),
 				"lastStatus" = ${result.status},
 				"lastMs" = ${Math.round(result.ms)},
 				"lastError" = ${error},

@@ -42,7 +42,11 @@ describe("WorkerJobsRepository", () => {
 			const { sql, values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
 			expect(sql).toContain('UPDATE "WorkerJob"');
 			expect(sql).toContain('"slot" IS NULL OR "slot" <');
-			expect(sql).toContain('"lockedUntil" IS NULL OR "lockedUntil" < now()');
+			expect(sql).toContain(
+				`"lockedUntil" = (now() AT TIME ZONE 'UTC') + (? * interval '1 millisecond')`,
+			);
+			expect(sql).toContain(`"lockedUntil" IS NULL OR "lockedUntil" < (now() AT TIME ZONE 'UTC')`);
+			expect(sql).not.toMatch(/now\(\)(?! AT TIME ZONE 'UTC')/);
 			expect(values).toEqual(expect.arrayContaining(["job", slot, "replica-a", 60000]));
 		});
 
@@ -64,7 +68,8 @@ describe("WorkerJobsRepository", () => {
 			const { sql, values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
 			expect(sql).toContain('UPDATE "WorkerJob"');
 			expect(sql).toContain('"lockedBy" = ?');
-			expect(sql).toContain('"lastRunAt" = now()');
+			expect(sql).toContain(`"lastRunAt" = (now() AT TIME ZONE 'UTC')`);
+			expect(sql).not.toMatch(/now\(\)(?! AT TIME ZONE 'UTC')/);
 			expect(values).toContain("me");
 			expect(values).toContain("ok");
 			expect(values).toContain(12);
