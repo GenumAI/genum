@@ -1,11 +1,10 @@
 import { type PrismaClient, type User, OrganizationRole, ProjectRole } from "@/prisma";
 import type { Prisma } from "@/prisma";
 import type { OrganizationUpdateType } from "@/services/validate";
+import { NEW_PERSONAL_ORG_QUOTA_USD, NEW_SHARED_ORG_QUOTA_USD } from "@/constants/quota";
 
 export class OrganizationRepository {
 	private prisma: PrismaClient;
-	private PRIVATE_ORG_QUOTA = 5;
-	private SHARED_ORG_QUOTA = 0;
 
 	constructor(prisma: PrismaClient) {
 		this.prisma = prisma;
@@ -147,7 +146,8 @@ export class OrganizationRepository {
 				},
 				quota: {
 					create: {
-						balance: this.PRIVATE_ORG_QUOTA,
+						balance: NEW_PERSONAL_ORG_QUOTA_USD,
+						grantedAmount: NEW_PERSONAL_ORG_QUOTA_USD,
 					},
 				},
 			},
@@ -186,7 +186,8 @@ export class OrganizationRepository {
 				},
 				quota: {
 					create: {
-						balance: this.SHARED_ORG_QUOTA,
+						balance: NEW_SHARED_ORG_QUOTA_USD,
+						grantedAmount: NEW_SHARED_ORG_QUOTA_USD,
 					},
 				},
 			},
@@ -215,7 +216,8 @@ export class OrganizationRepository {
 				personal: false,
 				quota: {
 					create: {
-						balance: 0,
+						balance: NEW_SHARED_ORG_QUOTA_USD,
+						grantedAmount: NEW_SHARED_ORG_QUOTA_USD,
 					},
 				},
 				projects: {

@@ -26,6 +26,16 @@ model OrganizationQuota {
     createdAt DateTime @default(now()) @db.Timestamp(6)
     updatedAt DateTime @default(now()) @updatedAt @db.Timestamp(6)
 
+    /// The last grant: the balance it was raised to, and when (UTC). 0 means no grant, and no
+    /// quota notices. notifiedLevel is the quota notice sent for this grant (0, 80 or 100),
+    /// notifiedAt when it was sent. A database trigger (migration 20261219090000_add_quota_grants)
+    /// keeps all four in step with any balance increase, by code, psql or Prisma Studio: it sets
+    /// grantedAmount = balance, grantedAt = now, notifiedLevel = 0, notifiedAt = null.
+    grantedAmount Float     @default(0)
+    grantedAt     DateTime  @default(now()) @db.Timestamp(3)
+    notifiedLevel Int       @default(0)
+    notifiedAt    DateTime? @db.Timestamp(3)
+
     organizationId Int          @unique
     organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 }
