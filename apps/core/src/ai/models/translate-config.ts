@@ -44,7 +44,8 @@ function nearestAllowed(
  * are clamped into the target's range and effort/verbosity move to the nearest level the
  * target allows. Anything the target does not declare, or an enum value it lacks that has
  * no ordering, is left for `validateAndSanitizeConfig` to handle -- `diffConfig` reports it.
- * Returns a new object.
+ * A prompt without an effort starts at the target's lowest if the source does not reason, and
+ * at the source's default (the level it actually ran at) if it does. Returns a new object.
  */
 export function translateConfig(
 	source: ModelConfig,
@@ -72,9 +73,21 @@ export function translateConfig(
 	}
 
 	const targetEffort = target.parameters.reasoning_effort;
-	if (!source.parameters.reasoning_effort && targetEffort?.allowed) {
+	const sourceEffort = source.parameters.reasoning_effort;
+	if (!sourceEffort && targetEffort?.allowed) {
 		const lowest = EFFORT_ORDER.find((level) => targetEffort.allowed?.includes(level));
 		if (lowest !== undefined) result.reasoning_effort = lowest;
+	} else if (
+		result.reasoning_effort === undefined &&
+		typeof sourceEffort?.default === "string" &&
+		targetEffort?.allowed?.length
+	) {
+		// A prompt that never set an effort ran at the source's default, not the target's:
+		// GPT-5 pro reasons at "high" only, and must not drop to GPT-6.1 Sol's "medium".
+		const carried = targetEffort.allowed.includes(sourceEffort.default)
+			? sourceEffort.default
+			: nearestAllowed(sourceEffort.default, targetEffort.allowed, EFFORT_ORDER);
+		if (carried !== undefined) result.reasoning_effort = carried;
 	}
 
 	return result as ModelConfigParameters;
@@ -101,7 +114,8 @@ function formatValue(value: unknown): string {
 }
 
 export function formatChange(c: ConfigChange): string {
-	const from = c.from === undefined ? "(none)" : formatValue(c.from);
+	// An em dash, not "(none)": "none" is itself a reasoning level.
+	const from = c.from === undefined ? "—" : formatValue(c.from);
 	const to = c.to === undefined ? "(dropped)" : formatValue(c.to);
 	return `${c.param}: ${from} → ${to}`;
 }

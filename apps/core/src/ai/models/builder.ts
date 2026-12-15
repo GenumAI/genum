@@ -170,7 +170,9 @@ function createModelBuilder(name: string, vendor: AiVendor): ModelBuilder {
 				status: "deprecated",
 				retiresOn,
 				replacement,
-				allowDowngrade: options?.allowDowngrade,
+				...(options?.allowDowngrade !== undefined && {
+					allowDowngrade: options.allowDowngrade,
+				}),
 			};
 			return builder;
 		},
@@ -180,7 +182,9 @@ function createModelBuilder(name: string, vendor: AiVendor): ModelBuilder {
 				status: "retired",
 				retiredOn,
 				replacement,
-				allowDowngrade: options?.allowDowngrade,
+				...(options?.allowDowngrade !== undefined && {
+					allowDowngrade: options.allowDowngrade,
+				}),
 			};
 			return builder;
 		},

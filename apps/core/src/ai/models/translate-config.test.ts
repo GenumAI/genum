@@ -29,6 +29,28 @@ describe("translateConfig", () => {
 		});
 	});
 
+	it("carries the source's default effort when the prompt set none", () => {
+		const highOnly = model({ reasoning_effort: { allowed: ["high"], default: "high" } });
+		const target = model({
+			reasoning_effort: { allowed: ["low", "medium", "high", "xhigh"], default: "medium" },
+		});
+		expect(translateConfig(highOnly, target, {})).toEqual({ reasoning_effort: "high" });
+		const minimal = model({ reasoning_effort: { allowed: ["minimal", "low"], default: "minimal" } });
+		expect(translateConfig(minimal, target, {})).toEqual({ reasoning_effort: "low" });
+		// An effort the prompt did set is translated, not replaced by the default.
+		expect(translateConfig(highOnly, target, { reasoning_effort: "medium" })).toEqual({
+			reasoning_effort: "medium",
+		});
+	});
+
+	it("falls back to none when it is the only level the target allows", () => {
+		const source = model({ reasoning_effort: { allowed: ["low", "medium", "high"] } });
+		const target = model({ reasoning_effort: { allowed: ["none"] } });
+		expect(translateConfig(source, target, { reasoning_effort: "high" })).toEqual({
+			reasoning_effort: "none",
+		});
+	});
+
 	it("starts a non-reasoning prompt at the target's lowest effort", () => {
 		const a = model({ reasoning_effort: { allowed: ["none", "low", "medium"] } });
 		expect(translateConfig(plain, a, {})).toEqual({ reasoning_effort: "none" });
@@ -107,7 +129,7 @@ describe("formatChange", () => {
 			"temperature: 0.2 → (dropped)",
 		);
 		expect(formatChange({ param: "reasoning_effort", from: undefined, to: "none" })).toBe(
-			"reasoning_effort: (none) → none",
+			"reasoning_effort: — → none",
 		);
 	});
 
