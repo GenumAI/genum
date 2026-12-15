@@ -14,6 +14,8 @@ import {
 	toPlaceholderDefinitions,
 } from "@/ai/placeholders/definitions";
 
+type ModelSettings = { languageModelId: number; languageModelConfig: Prisma.InputJsonValue };
+
 export class PromptsRepository {
 	private prisma: PrismaClient;
 	private systemRepository: SystemRepository;
@@ -411,15 +413,21 @@ export class PromptsRepository {
 		model: { languageModelId: number; languageModelConfig: Prisma.InputJsonValue },
 		commitMessage: string,
 		authorId: number,
+		// A transaction client, so the lookups and the insert share the caller's lock.
+		client: Prisma.TransactionClient | PrismaClient = this.prisma,
 	) {
-		const masterBranch = await this.getBranchByName(promptId, "master");
+		const masterBranch = await client.branch.findFirst({
+			where: { promptId, name: "master" },
+		});
 		if (!masterBranch) {
 			throw new Error("branch not found");
 		}
-		const generations = await this.getPromptCommitCount(promptId);
+		const generations = await client.promptVersion.count({
+			where: { branch: { name: "master", promptId } },
+		});
 		const fingerprint = placeholderFingerprint(parsePlaceholderSnapshot(source.placeholders));
 
-		return await this.prisma.promptVersion.create({
+		return await client.promptVersion.create({
 			data: {
 				branch: { connect: { id: masterBranch.id } },
 				value: source.value,
@@ -587,7 +595,65 @@ export class PromptsRepository {
 		]);
 		return await this.prisma.prompt.findMany({
 			where: { id: { in: [...ids] } },
+			include: { project: { select: { organizationId: true } } },
 			orderBy: { id: "asc" },
+		});
+	}
+
+	/**
+	 * Moves one prompt's draft and productive commit off `fromModelId` in a single transaction.
+	 *
+	 * A per-prompt advisory lock serialises concurrent seeds, and everything is re-read under
+	 * it: a draft or commit that already moved (another seed, or the author) is left alone, so
+	 * two seeds produce one commit. Returns what was actually written.
+	 */
+	public async movePromptOffModel(
+		promptId: number,
+		fromModelId: number,
+		move: {
+			draft?: ModelSettings;
+			commit?: { model: ModelSettings; message: string; authorId: number };
+		},
+	): Promise<{ draft: boolean; commit: boolean }> {
+		return await this.prisma.$transaction(async (tx) => {
+			await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('retired-model-move'), ${promptId})`;
+			const result = { draft: false, commit: false };
+
+			if (move.draft) {
+				const prompt = await tx.prompt.findUnique({
+					where: { id: promptId },
+					select: { languageModelId: true },
+				});
+				if (prompt?.languageModelId === fromModelId) {
+					await tx.prompt.update({
+						where: { id: promptId },
+						data: {
+							languageModelId: move.draft.languageModelId,
+							languageModelConfig: move.draft.languageModelConfig,
+						},
+					});
+					result.draft = true;
+				}
+			}
+
+			if (move.commit) {
+				const productive = await tx.promptVersion.findFirst({
+					where: { branch: { name: "master", promptId } },
+					orderBy: { id: "desc" },
+				});
+				if (productive && productive.languageModelId === fromModelId) {
+					await this.commitVersionWithModel(
+						promptId,
+						productive,
+						move.commit.model,
+						move.commit.message,
+						move.commit.authorId,
+						tx,
+					);
+					result.commit = true;
+				}
+			}
+			return result;
 		});
 	}
 

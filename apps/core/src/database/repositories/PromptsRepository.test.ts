@@ -274,3 +274,68 @@ describe("PromptsRepository.commitVersionWithModel", () => {
 		});
 	});
 });
+
+describe("PromptsRepository.movePromptOffModel", () => {
+	function setup(draftModel: number, commitModel: number) {
+		const order: string[] = [];
+		const tx = {
+			$executeRaw: vi.fn(async () => {
+				order.push("lock");
+			}),
+			prompt: {
+				findUnique: vi.fn(async () => ({ languageModelId: draftModel })),
+				update: vi.fn(async () => {
+					order.push("draft");
+					return {};
+				}),
+			},
+			branch: { findFirst: vi.fn(async () => ({ id: 3 })) },
+			promptVersion: {
+				findFirst: vi.fn(async () => ({
+					id: 9,
+					value: "text",
+					placeholders: null,
+					audit: null,
+					languageModelId: commitModel,
+				})),
+				count: vi.fn(async () => 2),
+				create: vi.fn(async () => {
+					order.push("commit");
+					return {};
+				}),
+			},
+		};
+		const prisma = { $transaction: vi.fn(async (fn: (t: typeof tx) => unknown) => fn(tx)) };
+		const repo = new PromptsRepository(
+			prisma as unknown as PrismaClient,
+			{} as unknown as SystemRepository,
+			new LanguageModelsRepository(prisma as unknown as PrismaClient),
+		);
+		return { tx, repo, order };
+	}
+	const move = {
+		draft: { languageModelId: 2, languageModelConfig: { a: 1 } },
+		commit: {
+			model: { languageModelId: 2, languageModelConfig: { a: 1 } },
+			message: "Move",
+			authorId: 7,
+		},
+	};
+
+	it("moves draft and commit inside one transaction", async () => {
+		const { tx, repo, order } = setup(1, 1);
+		const res = await repo.movePromptOffModel(10, 1, move);
+		expect(res).toEqual({ draft: true, commit: true });
+		expect(order).toEqual(["lock", "draft", "commit"]);
+		expect(tx.promptVersion.create).toHaveBeenCalledTimes(1);
+	});
+
+	it("skips a draft or commit that already moved", async () => {
+		const { tx, repo, order } = setup(2, 2);
+		const res = await repo.movePromptOffModel(10, 1, move);
+		expect(res).toEqual({ draft: false, commit: false });
+		expect(order).toEqual(["lock"]);
+		expect(tx.prompt.update).not.toHaveBeenCalled();
+		expect(tx.promptVersion.create).not.toHaveBeenCalled();
+	});
+});
