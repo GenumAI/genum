@@ -92,8 +92,11 @@ export type ModelGoneGroup = {
 	vendor: string;
 	model: string;
 	errors: number;
+	/** Of `errors`, those on Genum's own key. */
+	genumErrors: number;
 	successes: number;
-	orgIds: number[];
+	/** Distinct organizations with an error, uncapped. */
+	orgCount: number;
 	promptIds: number[];
 	lastErrorAt: Date;
 };
@@ -105,14 +108,17 @@ export type ModelGoneGroup = {
  *
  * Errors gate on `log_lvl` AND on the kind; old rows read `other`, so they never match.
  * Successes gate on level alone. Custom keys are excluded: their models are not the registry's.
+ * `genum_errors` and `org_count` let routing tell a removed model from one organization's
+ * key that lacks access to it (OpenAI answers that with the same 404 `model_not_found`).
  */
 export function modelGoneWindowSql(table: string): string {
 	const gone = `log_lvl = 'ERROR' AND error_kind = '${ErrorKind.providerModelGone}'`;
 	return `SELECT * FROM (
 	SELECT vendor, model,
 		countIf(${gone}) AS errors,
+		countIf(${gone} AND key_owner = '${KeyOwner.genum}') AS genum_errors,
 		countIf(log_lvl != 'ERROR') AS successes,
-		groupUniqArrayIf(${PROMPTS_MAX})(orgId, ${gone}) AS org_ids,
+		uniqIf(orgId, ${gone}) AS org_count,
 		groupUniqArrayIf(${PROMPTS_MAX})(prompt_id, ${gone} AND prompt_id != 0) AS prompt_ids,
 		maxIf(timestamp, ${gone}) AS last_error_at
 	FROM ${table}
@@ -128,8 +134,9 @@ export function toModelGoneGroup(row: Record<string, unknown>): ModelGoneGroup {
 		vendor: String(row.vendor ?? ""),
 		model: String(row.model ?? ""),
 		errors: Number(row.errors ?? 0),
+		genumErrors: Number(row.genum_errors ?? 0),
 		successes: Number(row.successes ?? 0),
-		orgIds: ids(row.org_ids),
+		orgCount: Number(row.org_count ?? 0),
 		promptIds: ids(row.prompt_ids),
 		lastErrorAt: parseClickHouseTimestamp(String(row.last_error_at ?? "")),
 	};

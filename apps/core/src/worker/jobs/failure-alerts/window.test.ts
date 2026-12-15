@@ -117,8 +117,9 @@ describe("modelGoneWindowSql", () => {
 	it("gates model-gone counts on level and kind", () => {
 		// Old rows read error_kind 'other', so they never match; successes gate on level alone.
 		expect(goneSql).toContain(`countIf(${gone}) AS errors`);
+		expect(goneSql).toContain(`countIf(${gone} AND key_owner = 'genum') AS genum_errors`);
 		expect(goneSql).toContain("countIf(log_lvl != 'ERROR') AS successes");
-		expect(goneSql).toContain(`groupUniqArrayIf(10)(orgId, ${gone}) AS org_ids`);
+		expect(goneSql).toContain(`uniqIf(orgId, ${gone}) AS org_count`);
 		expect(goneSql).toContain(
 			`groupUniqArrayIf(10)(prompt_id, ${gone} AND prompt_id != 0) AS prompt_ids`,
 		);
@@ -149,8 +150,9 @@ describe("queryModelGoneWindow", () => {
 					vendor: "OPENAI",
 					model: "gpt-4o",
 					errors: "3",
+					genum_errors: "1",
 					successes: "0",
-					org_ids: ["4", "5"],
+					org_count: "12",
 					prompt_ids: Array.from({ length: 12 }, (_, i) => String(i + 1)),
 					last_error_at: "2026-12-15 10:04:59.123",
 				},
@@ -164,8 +166,9 @@ describe("queryModelGoneWindow", () => {
 				vendor: "OPENAI",
 				model: "gpt-4o",
 				errors: 3,
+				genumErrors: 1,
 				successes: 0,
-				orgIds: [4, 5],
+				orgCount: 12,
 				promptIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
 				lastErrorAt: new Date("2026-12-15T10:04:59.123Z"),
 			},

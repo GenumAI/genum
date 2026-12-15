@@ -184,8 +184,9 @@ const goneGroup = (over: Partial<ModelGoneGroup> = {}): ModelGoneGroup => ({
 	vendor: "OPENAI",
 	model: "gpt-4o",
 	errors: 3,
+	genumErrors: 0,
 	successes: 0,
-	orgIds: [4],
+	orgCount: 2,
 	promptIds: [7],
 	lastErrorAt: new Date("2026-12-15T10:00:00Z"),
 	...over,
@@ -205,7 +206,7 @@ describe("registryStatus", () => {
 });
 
 describe("modelGoneObservations", () => {
-	it("alerts on an org-key 404 for a deprecated model", () => {
+	it("alerts on org-key 404s from two organizations for a deprecated model", () => {
 		const [o, ...rest] = modelGoneObservations([goneGroup()]);
 		expect(rest).toEqual([]);
 		expect(o.key).toEqual({
@@ -217,8 +218,29 @@ describe("modelGoneObservations", () => {
 		expect(o).toMatchObject({ errors: 3, successes: 0, promptIds: [7], qualifies: true });
 		expect(o.sample).toContain("(deprecated, retires ");
 		expect(o.sample).toBe(
-			"gpt-4o (deprecated, retires 2027-01-14): 3 errors in 1 organizations. Ship .retired(...) with a replacement.",
+			"gpt-4o (deprecated, retires 2027-01-14): 3 errors in 2 organizations. Ship .retired(...) with a replacement.",
 		);
+	});
+
+	it("does not alert on one organization's own key alone", () => {
+		// OpenAI answers a key lacking access to a model with the same 404 model_not_found.
+		const [o] = modelGoneObservations([goneGroup({ orgCount: 1 })]);
+		expect(o.qualifies).toBe(false);
+	});
+
+	it("alerts on one organization once Genum's own key failed too", () => {
+		const [o] = modelGoneObservations([goneGroup({ orgCount: 1, genumErrors: 1 })]);
+		expect(o.qualifies).toBe(true);
+	});
+
+	it("still needs the threshold, however many organizations", () => {
+		const [o] = modelGoneObservations([goneGroup({ errors: 2, orgCount: 2, genumErrors: 2 })]);
+		expect(o.qualifies).toBe(false);
+	});
+
+	it("names the uncapped organization count", () => {
+		const [o] = modelGoneObservations([goneGroup({ errors: 40, orgCount: 25 })]);
+		expect(o.sample).toContain("40 errors in 25 organizations.");
 	});
 
 	it("ignores a retired or unknown model", () => {
@@ -238,7 +260,7 @@ describe("modelGoneObservations", () => {
 	it("groups models by vendor and judges each model on its own", () => {
 		const [o] = modelGoneObservations([
 			goneGroup({ errors: 1, promptIds: [1], lastErrorAt: new Date("2026-12-15T10:05:00Z") }),
-			goneGroup({ model: "gpt-6.1-terra", errors: 3, orgIds: [4, 5], promptIds: [1, 2] }),
+			goneGroup({ model: "gpt-6.1-terra", errors: 3, promptIds: [1, 2] }),
 		]);
 		expect(o).toMatchObject({ errors: 4, qualifies: true, promptIds: [1, 2] });
 		expect(o.lastErrorAt).toEqual(new Date("2026-12-15T10:05:00Z"));

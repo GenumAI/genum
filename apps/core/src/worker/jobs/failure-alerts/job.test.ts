@@ -461,8 +461,9 @@ describe("failure-alerts job", () => {
 			vendor: "OPENAI",
 			model: "gpt-6.1-terra", // current in the registry
 			errors: 4,
+			genumErrors: 0,
 			successes: 0,
-			orgIds: [4, 5],
+			orgCount: 2,
 			promptIds: [3],
 			lastErrorAt: ago(MIN),
 			...over,
@@ -493,6 +494,46 @@ describe("failure-alerts job", () => {
 				errorCount: 4,
 			});
 			expect(delivered().sample).toContain("gpt-6.1-terra (current): 4 errors in 2 organizations");
+		});
+
+		it("does not page the operator for one organization's own key, nor suppress its incident", async () => {
+			mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+			// A key lacking access to the model gets the same 404 as a removed model.
+			const groups = [group({ orgId: 4, kind: "provider_model_gone", errors: 3 })];
+			const queryModelGone = vi.fn().mockResolvedValue([gone({ errors: 3, orgCount: 1 })]);
+			await run(makeJob(groups, { queryModelGone }));
+
+			expect(incidents.open).toHaveBeenCalledTimes(1);
+			expect(incidents.open).toHaveBeenCalledWith(
+				{ scope: "org", organizationId: 4, vendor: "OPENAI", kind: "provider_model_gone" },
+				NOW,
+				ago(MIN),
+				3,
+			);
+			expect(logged().some((l) => l.includes("suppressed"))).toBe(false);
+			expect(deliver).toHaveBeenCalledTimes(1);
+			expect(delivered()).toMatchObject({ scope: "org", organization: { id: 4 } });
+		});
+
+		it("pages the operator for one organization once Genum's key failed too", async () => {
+			mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+			const groups = [
+				group({ keyOwner: "genum", kind: "provider_model_gone", errors: 1 }),
+				group({ orgId: 4, kind: "provider_model_gone", errors: 3 }),
+			];
+			const queryModelGone = vi
+				.fn()
+				.mockResolvedValue([gone({ errors: 4, genumErrors: 1, orgCount: 1 })]);
+			await run(makeJob(groups, { queryModelGone }));
+
+			expect(incidents.open).toHaveBeenCalledTimes(1);
+			expect(incidents.open).toHaveBeenCalledWith(
+				expect.objectContaining({ scope: "genum", kind: "provider_model_gone" }),
+				NOW,
+				ago(MIN),
+				4,
+			);
+			expect(logged().some((l) => l.includes("suppressed org=4"))).toBe(true);
 		});
 
 		it("passes the signal to the model-gone query", async () => {

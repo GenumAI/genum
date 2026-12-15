@@ -123,10 +123,23 @@ export function registryStatus(
 }
 
 /**
+ * The threshold, and evidence that it is the vendor's doing: Genum's own key failed too, or
+ * more than one organization did. OpenAI answers a key that lacks access to a model with the
+ * same 404 `model_not_found` as a removed one, so a single organization's own key proves
+ * nothing about the model, and must not page the operator nor (through the Genum incident it
+ * would open) suppress that organization's own incident.
+ */
+export function modelGoneQualifies(g: ModelGoneGroup): boolean {
+	if (!qualifies(g.errors, g.successes)) return false;
+	return g.genumErrors > 0 || g.orgCount >= 2;
+}
+
+/**
  * One Genum `provider_model_gone` observation per vendor, from models the registry still runs
  * (current or deprecated). A retired model is excluded: its runs are refused before the
  * vendor is called, so a vendor 404 on it means nothing new. Each model is judged on its own
- * (a model still succeeding elsewhere is not gone); the observation qualifies if any does.
+ * (a model still succeeding elsewhere is not gone, see `modelGoneQualifies`); the observation
+ * qualifies if any does.
  */
 export function modelGoneObservations(groups: ModelGoneGroup[]): Observation[] {
 	const byVendor = new Map<string, { o: Observation; lines: string[] }>();
@@ -157,7 +170,7 @@ export function modelGoneObservations(groups: ModelGoneGroup[]): Observation[] {
 		const { o } = v;
 		o.errors += g.errors;
 		o.successes += g.successes;
-		if (qualifies(g.errors, g.successes)) o.qualifies = true;
+		if (modelGoneQualifies(g)) o.qualifies = true;
 		for (const p of g.promptIds) {
 			if (o.promptIds.length >= PROMPTS_MAX) break;
 			if (!o.promptIds.includes(p)) o.promptIds.push(p);
@@ -165,7 +178,7 @@ export function modelGoneObservations(groups: ModelGoneGroup[]): Observation[] {
 		if (!o.lastErrorAt || g.lastErrorAt > o.lastErrorAt) o.lastErrorAt = g.lastErrorAt;
 		v.lines.push(
 			`${g.model} (${status}${retiresOn ? `, retires ${retiresOn}` : ""}): ` +
-				`${g.errors} errors in ${g.orgIds.length} organizations. ` +
+				`${g.errors} errors in ${g.orgCount} organizations. ` +
 				"Ship .retired(...) with a replacement.",
 		);
 	}
