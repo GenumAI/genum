@@ -12,6 +12,7 @@ import {
 } from "./mappers";
 import { QUERIES, QUOTE_64BIT_INTEGERS } from "./queries";
 import { buildWhereConditions, WhereBuilder, type QueryParams } from "./where.builder";
+import { LogLevel } from "./types";
 import type {
 	LogListEntry,
 	LogDetail,
@@ -21,12 +22,13 @@ import type {
 	ClickHouseLogDetailRow,
 	ClickHouseCountRow,
 	SourceType,
-	LogLevel,
 	LogType,
+	ErrorKind,
+	KeyOwner,
 } from "./types";
 
 // Helper function to transform a ClickHouse list row to a LogListEntry
-function transformRowToLogListEntry(row: ClickHouseLogListRow): LogListEntry {
+export function transformRowToLogListEntry(row: ClickHouseLogListRow): LogListEntry {
 	return {
 		log_id: String(row.log_id),
 		timestamp: parseClickHouseTimestamp(row.timestamp),
@@ -34,6 +36,13 @@ function transformRowToLogListEntry(row: ClickHouseLogListRow): LogListEntry {
 		log_lvl: row.log_lvl as LogLevel,
 		log_type: row.log_type as LogType,
 		description: row.description || undefined,
+		// Rows written before the column existed read its DEFAULT ('other'), which would
+		// mislabel old successes: only an error row has a kind to show.
+		error_kind:
+			row.log_lvl === LogLevel.error
+				? ((row.error_kind || undefined) as ErrorKind | undefined)
+				: undefined,
+		key_owner: (row.key_owner || undefined) as KeyOwner | undefined,
 		orgId: row.orgId,
 		project_id: row.project_id,
 		prompt_id: row.prompt_id,

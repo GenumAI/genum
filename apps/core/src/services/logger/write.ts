@@ -7,7 +7,7 @@ import { captureSentryException } from "@/services/sentry/init";
 import { CLICKHOUSE_TABLES, clickhouseClient } from "./client";
 import { formatClickHouseTimestamp } from "./mappers";
 import { toSpanRows, type SpanBatch, type SpanRow } from "./spans";
-import type { LogDocument } from "./types";
+import { ErrorKind, LogLevel, type LogDocument } from "./types";
 
 /**
  * Records one run. Never rejects.
@@ -37,6 +37,12 @@ export async function logUsage(document: LogDocument): Promise<void> {
 					log_lvl: document.log_lvl,
 					log_type: document.log_type,
 					description: document.description || null,
+					// Written explicitly, never left to the column DEFAULT ('other'), or every
+					// new success row would read as a failure of unknown kind.
+					error_kind:
+						document.error_kind ??
+						(document.log_lvl === LogLevel.error ? ErrorKind.other : ""),
+					key_owner: document.key_owner ?? "",
 					orgId: document.orgId,
 					project_id: document.project_id,
 					prompt_id: document.prompt_id,

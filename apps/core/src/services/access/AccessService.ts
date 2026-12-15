@@ -2,6 +2,22 @@ import type { AiVendor, OrganizationQuota } from "@/prisma";
 import { db } from "@/database/db";
 import { isCloudInstance } from "@/utils/env";
 import { HttpError } from "@/utils/errors";
+import { KeyOwner } from "@/services/logger/types";
+
+/**
+ * No usable provider key exists for a run. Carries whose key was missing so the failure
+ * can be routed. Deliberately has no `statusCode`: `errorHandler` still answers 500, as it
+ * did when this was a plain `Error`.
+ */
+export class ProviderKeyMissingError extends Error {
+	constructor(
+		message: string,
+		readonly keyOwner: KeyOwner,
+	) {
+		super(message);
+		this.name = "ProviderKeyMissingError";
+	}
+}
 
 /**
  * Runs on nearly every prompt route, so it reads the scalar row and nothing else: all it
@@ -57,7 +73,7 @@ async function getSystemApiKey(vendor: AiVendor) {
 	}
 	const systemApiKey = await db.providerKeys.getOrganizationApiKey(systemId, vendor);
 	if (!systemApiKey?.key) {
-		throw new Error(`System API key not found for ${vendor}`);
+		throw new ProviderKeyMissingError(`System API key not found for ${vendor}`, KeyOwner.genum);
 	}
 
 	return systemApiKey;
@@ -68,15 +84,19 @@ export async function getApiKeyByQuota(quota: OrganizationQuota, orgId: number, 
 		// Genum foots the bill while the organization still has quota, so that new users
 		// can run prompts before wiring up any keys of their own.
 		if (quota.balance > 0) {
-			return { apiKey: await getSystemApiKey(vendor), quotaUsed: true };
+			return {
+				apiKey: await getSystemApiKey(vendor),
+				quotaUsed: true,
+				keyOwner: KeyOwner.genum,
+			};
 		}
 
 		// Quota spent - the organization runs on its own key from here on.
 		const userApiKey = await db.providerKeys.getOrganizationApiKey(orgId, vendor);
-		if (!userApiKey) {
-			throw new Error(`User API key not found for ${vendor}`);
+		if (!userApiKey?.key) {
+			throw new ProviderKeyMissingError(`User API key not found for ${vendor}`, KeyOwner.org);
 		}
-		return { apiKey: userApiKey, quotaUsed: false };
+		return { apiKey: userApiKey, quotaUsed: false, keyOwner: KeyOwner.org };
 	}
 
 	// Self-hosted: there is no quota to spend and nobody to bill, so an organization's
@@ -84,8 +104,14 @@ export async function getApiKeyByQuota(quota: OrganizationQuota, orgId: number, 
 	// .env setup working for organizations that never configured one.
 	const ownApiKey = await db.providerKeys.getOrganizationApiKey(orgId, vendor);
 	if (ownApiKey?.key) {
-		return { apiKey: ownApiKey, quotaUsed: false };
+		return { apiKey: ownApiKey, quotaUsed: false, keyOwner: KeyOwner.org };
 	}
 
-	return { apiKey: await getSystemApiKey(vendor), quotaUsed: false };
+	// Genum's key, but nothing is charged: `keyOwner` is the key's origin, `quotaUsed` is
+	// billing, and the two differ exactly here.
+	return {
+		apiKey: await getSystemApiKey(vendor),
+		quotaUsed: false,
+		keyOwner: KeyOwner.genum,
+	};
 }
