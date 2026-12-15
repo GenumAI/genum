@@ -328,6 +328,7 @@ describe("price context", () => {
 		["gpt-6.2-sol", 4, 15, 0.2, 5],
 		["gpt-6.1-terra", 2, 7.5, 0.1, 2.5],
 		["gpt-6-sol", 4, 15, 0.4, 5],
+		["gpt-5.6-sol", 10, 45, 1, 12.5],
 		["gpt-5.4-pro", 60, 270, 60, 60],
 	])("%s bills a 300K-token prompt at the long-context rate", (name, p, c, cr, cw) => {
 		const listed = ALL_MODELS.find((m) => m.vendor === AiVendor.OPENAI && m.name === name);

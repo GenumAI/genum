@@ -10,6 +10,7 @@ const LONG_CONTEXT = { prompt: 2, completion: 1.5 };
 const GPT_6_ASTRA: ListedPrices = { prompt: 10, completion: 50, cacheRead: 1, cacheWrite: 12.5 };
 const GPT_6_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
 /** GPT-6.2 Astra and GPT-6.3 Astra list the same prices. */
+const GPT_5_6_SOL: ListedPrices = { prompt: 5, completion: 30, cacheRead: 0.5, cacheWrite: 6.25 };
 const GPT_6_2_ASTRA: ListedPrices = { prompt: 8, completion: 40, cacheRead: 0.4, cacheWrite: 10 };
 const GPT_6_2_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
 const GPT_6_1_TERRA: ListedPrices = { prompt: 1, completion: 5, cacheRead: 0.05, cacheWrite: 1.25 };
@@ -319,7 +320,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-5.6-sol", AiVendor.OPENAI)
 		.displayName("GPT-5.6 Sol")
 		.description("OpenAI's frontier model for complex professional work.")
-		.pricing({ prompt: 5, completion: 30, cacheRead: 0.5, cacheWrite: 6.25 })
+		// Above 272K input tokens: 2x input and cache, 1.5x output (pricing page: 10/45/1.00/12.50).
+		.pricing(GPT_5_6_SOL, longContextPricing(GPT_5_6_SOL, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
 		.verbosity(["low", "medium", "high"], "medium")
