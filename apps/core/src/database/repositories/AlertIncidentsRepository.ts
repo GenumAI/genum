@@ -21,19 +21,47 @@ export class AlertIncidentsRepository {
 		return this.prisma.alertIncident.findMany({ where: { status: "open" } });
 	}
 
-	public async open(key: IncidentKey, at: Date, errorCount: number): Promise<AlertIncident> {
-		return this.prisma.alertIncident.create({
-			data: {
-				scope: key.scope,
-				organizationId: key.organizationId,
-				vendor: key.vendor,
-				kind: key.kind,
-				status: "open",
-				firstSeenAt: at,
-				lastErrorAt: at,
-				errorCount,
-			},
-		});
+	/**
+	 * Opens the incident for `key`, or returns the one already open. Two overlapping runs can
+	 * both find no open incident and both try to open one; the partial unique index
+	 * `AlertIncident_open_key_key` (migration 20261217100000, raw SQL because Prisma cannot
+	 * express it) lets one of them win, and the loser reads the winner's row back.
+	 *
+	 * `firstSeenAt` is this run; `lastErrorAt` is the window's real last error.
+	 */
+	public async open(
+		key: IncidentKey,
+		firstSeenAt: Date,
+		lastErrorAt: Date,
+		errorCount: number,
+	): Promise<AlertIncident> {
+		try {
+			return await this.prisma.alertIncident.create({
+				data: {
+					scope: key.scope,
+					organizationId: key.organizationId,
+					vendor: key.vendor,
+					kind: key.kind,
+					status: "open",
+					firstSeenAt,
+					lastErrorAt,
+					errorCount,
+				},
+			});
+		} catch (e) {
+			if (!isUniqueViolation(e)) throw e;
+			const existing = await this.prisma.alertIncident.findFirst({
+				where: {
+					scope: key.scope,
+					organizationId: key.organizationId,
+					vendor: key.vendor,
+					kind: key.kind,
+					status: "open",
+				},
+			});
+			if (!existing) throw e;
+			return existing;
+		}
 	}
 
 	/** `errorCount` is the latest qualifying window's count, not a running total. */
@@ -73,4 +101,16 @@ export class AlertIncidentsRepository {
 			data: { status: "resolved", resolvedAt: at },
 		});
 	}
+}
+
+/** Prisma reports a unique violation as P2002; through the pg adapter the cause is 23505. */
+function isUniqueViolation(e: unknown): boolean {
+	if (typeof e !== "object" || e === null) return false;
+	const err = e as {
+		code?: unknown;
+		meta?: { driverAdapterError?: { cause?: { originalCode?: unknown; kind?: unknown } } };
+	};
+	if (err.code === "P2002" || err.code === "23505") return true;
+	const cause = err.meta?.driverAdapterError?.cause;
+	return cause?.originalCode === "23505" || cause?.kind === "UniqueConstraintViolation";
 }

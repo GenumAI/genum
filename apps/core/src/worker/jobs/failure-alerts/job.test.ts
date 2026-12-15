@@ -113,8 +113,9 @@ describe("failure-alerts job", () => {
 		vi.mocked(db.system.getSystemOrganizationId).mockResolvedValue(1);
 		vi.mocked(db.workerJobs.listRuns).mockResolvedValue([]);
 		incidents.listOpen.mockResolvedValue([]);
-		incidents.open.mockImplementation(async (key: IncidentKey, at: Date, errorCount: number) =>
-			incidentRow({ ...key, firstSeenAt: at, lastErrorAt: at, errorCount }),
+		incidents.open.mockImplementation(
+			async (key: IncidentKey, at: Date, lastErrorAt: Date, errorCount: number) =>
+				incidentRow({ ...key, firstSeenAt: at, lastErrorAt, errorCount }),
 		);
 		incidents.recordNotified.mockResolvedValue(true);
 		audience.mockResolvedValue({
@@ -151,6 +152,7 @@ describe("failure-alerts job", () => {
 		expect(incidents.open).toHaveBeenCalledWith(
 			{ scope: "org", organizationId: 4, vendor: "OPENAI", kind: "provider_auth" },
 			NOW,
+			ago(MIN),
 			6,
 		);
 		expect(promptsByIds).toHaveBeenCalledWith([3, 9]);
@@ -163,7 +165,7 @@ describe("failure-alerts job", () => {
 			vendor: "OPENAI",
 			kind: "provider_auth",
 			firstSeenAt: NOW.toISOString(),
-			lastErrorAt: NOW.toISOString(),
+			lastErrorAt: ago(MIN).toISOString(),
 			errorCount: 6,
 			successCount: 0,
 			prompts: [{ id: 3, name: "Summarize", projectId: 2 }],
@@ -244,7 +246,7 @@ describe("failure-alerts job", () => {
 		);
 
 		expect(incidents.open).toHaveBeenCalledTimes(1);
-		expect(incidents.open).toHaveBeenCalledWith(genumKey, NOW, 6);
+		expect(incidents.open).toHaveBeenCalledWith(genumKey, NOW, ago(MIN), 6);
 		expect(logged().some((l) => l.includes("suppressed") && l.includes("org=4"))).toBe(true);
 	});
 
@@ -262,6 +264,7 @@ describe("failure-alerts job", () => {
 		expect(incidents.open).toHaveBeenCalledWith(
 			{ scope: "org", organizationId: 4, vendor: "OPENAI", kind: "no_provider_key" },
 			NOW,
+			ago(MIN),
 			6,
 		);
 	});
@@ -339,7 +342,7 @@ describe("failure-alerts job", () => {
 		await run(makeJob([]));
 
 		const key = { scope: "system", organizationId: null, vendor: "worker", kind: "worker_late" };
-		expect(incidents.open).toHaveBeenCalledWith(key, NOW, 1);
+		expect(incidents.open).toHaveBeenCalledWith(key, NOW, NOW, 1);
 		expect(deliver).toHaveBeenCalledTimes(1);
 		expect(delivered()).toMatchObject({
 			event: "opened",
@@ -360,4 +363,5 @@ describe("failure-alerts job", () => {
 		expect(incidents.open).not.toHaveBeenCalled();
 		expect(deliver).not.toHaveBeenCalled();
 	});
+
 });

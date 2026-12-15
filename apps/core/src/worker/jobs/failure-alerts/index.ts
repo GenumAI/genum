@@ -85,7 +85,7 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 					existing.lastErrorAt = lastErrorAt;
 					existing.errorCount = o.errors;
 				} else {
-					open.set(id, await db.alertIncidents.open(o.key, at, o.errors));
+					open.set(id, await db.alertIncidents.open(o.key, at, lastErrorAt, o.errors));
 				}
 			};
 

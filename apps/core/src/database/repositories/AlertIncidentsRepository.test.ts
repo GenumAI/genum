@@ -6,6 +6,7 @@ function makeMockPrisma() {
 	return {
 		alertIncident: {
 			findMany: vi.fn(),
+			findFirst: vi.fn(),
 			create: vi.fn(),
 			update: vi.fn(),
 			updateMany: vi.fn(),
@@ -29,13 +30,12 @@ describe("AlertIncidentsRepository", () => {
 		expect(prisma.alertIncident.findMany).toHaveBeenCalledWith({ where: { status: "open" } });
 	});
 
-	it("open creates an open incident first seen and last erroring at the same instant", async () => {
+	const key = { scope: "org", organizationId: 4, vendor: "OPENAI", kind: "provider_auth" } as const;
+	const lastError = new Date("2026-12-15T09:57:00.000Z");
+
+	it("open stamps firstSeenAt with the run and lastErrorAt with the window's last error", async () => {
 		prisma.alertIncident.create.mockResolvedValue({ id: 1 });
-		await repo.open(
-			{ scope: "org", organizationId: 4, vendor: "OPENAI", kind: "provider_auth" },
-			at,
-			5,
-		);
+		await repo.open(key, at, lastError, 5);
 		expect(prisma.alertIncident.create).toHaveBeenCalledWith({
 			data: {
 				scope: "org",
@@ -44,9 +44,40 @@ describe("AlertIncidentsRepository", () => {
 				kind: "provider_auth",
 				status: "open",
 				firstSeenAt: at,
-				lastErrorAt: at,
+				lastErrorAt: lastError,
 				errorCount: 5,
 			},
+		});
+	});
+
+	describe("open racing another run", () => {
+		it.each([
+			["P2002", { code: "P2002" }],
+			["23505 through the pg adapter", { meta: { driverAdapterError: { cause: { originalCode: "23505" } } } }],
+		])("returns the open row the other run created (%s)", async (_, err) => {
+			prisma.alertIncident.create.mockRejectedValue(Object.assign(new Error("unique"), err));
+			prisma.alertIncident.findFirst.mockResolvedValue({ id: 3 });
+
+			expect(await repo.open(key, at, lastError, 5)).toEqual({ id: 3 });
+			expect(prisma.alertIncident.findFirst).toHaveBeenCalledWith({
+				where: { ...key, status: "open" },
+			});
+		});
+
+		it("rethrows when the conflicting row is gone by the time it is read", async () => {
+			const err = Object.assign(new Error("unique"), { code: "P2002" });
+			prisma.alertIncident.create.mockRejectedValue(err);
+			prisma.alertIncident.findFirst.mockResolvedValue(null);
+
+			await expect(repo.open(key, at, lastError, 5)).rejects.toBe(err);
+		});
+
+		it("rethrows any other error without reading", async () => {
+			const err = Object.assign(new Error("down"), { code: "P1001" });
+			prisma.alertIncident.create.mockRejectedValue(err);
+
+			await expect(repo.open(key, at, lastError, 5)).rejects.toBe(err);
+			expect(prisma.alertIncident.findFirst).not.toHaveBeenCalled();
 		});
 	});
 
