@@ -54,7 +54,7 @@ export const ANTHROPIC_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("claude-sonnet-4-5", AiVendor.ANTHROPIC)
-		.deprecated("2026-11-30", "claude-sonnet-4-6")
+		.retired("2026-11-30", "claude-sonnet-4-6")
 		.displayName("Claude Sonnet 4.5")
 		.description("Best model for complex agents and coding")
 		.pricing({ prompt: 3, completion: 15, cacheRead: 0.3, cacheWrite: 3.75 })
