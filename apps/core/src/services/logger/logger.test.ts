@@ -57,7 +57,7 @@ import { runPrompt } from "@/ai/runner/run";
 import { getApiKeyByQuota } from "@/services/access/AccessService";
 import { captureSentryException } from "@/services/sentry/init";
 import { logUsage } from "./logger";
-import { LogLevel, LogType, SourceType, type LogDocument } from "./types";
+import { ErrorKind, KeyOwner, LogLevel, LogType, SourceType, type LogDocument } from "./types";
 
 type Mock = ReturnType<typeof vi.fn>;
 
@@ -132,6 +132,43 @@ describe("logUsage", () => {
 		expect(clickhouse.insert.mock.calls[0][0]).toMatchObject({
 			table: "logs",
 			values: [{ orgId: 1, project_id: 2, prompt_id: 3, out: "4" }],
+		});
+	});
+
+	it("writes the error kind and key owner it was given", async () => {
+		await logUsage({
+			...DOCUMENT,
+			log_lvl: LogLevel.error,
+			log_type: LogType.AIError,
+			error_kind: ErrorKind.providerBilling,
+			key_owner: KeyOwner.genum,
+		});
+
+		expect(clickhouse.insert.mock.calls[0][0].values[0]).toMatchObject({
+			error_kind: "provider_billing",
+			key_owner: "genum",
+		});
+	});
+
+	it("writes 'other' for an error row whose writer named no kind", async () => {
+		await logUsage({
+			...DOCUMENT,
+			log_lvl: LogLevel.error,
+			log_type: LogType.PromptRunError,
+		});
+
+		expect(clickhouse.insert.mock.calls[0][0].values[0]).toMatchObject({
+			error_kind: "other",
+			key_owner: "",
+		});
+	});
+
+	it("writes an empty kind for a row that is not an error", async () => {
+		await logUsage(DOCUMENT);
+
+		expect(clickhouse.insert.mock.calls[0][0].values[0]).toMatchObject({
+			error_kind: "",
+			key_owner: "",
 		});
 	});
 

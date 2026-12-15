@@ -59,6 +59,33 @@ export enum LogType {
 }
 
 /**
+ * What kind of failure an ERROR row records, so a failure can be routed to whoever can fix
+ * it. A closed set: add a value here and to the migration comment, never free text.
+ * Rows written before the column existed read `other`; rows that are not errors write `''`.
+ */
+export enum ErrorKind {
+	modelRetired = "model_retired",
+	modelDisabled = "model_disabled",
+	noProviderKey = "no_provider_key",
+	providerBilling = "provider_billing",
+	providerAuth = "provider_auth",
+	providerModelGone = "provider_model_gone",
+	rateLimited = "rate_limited",
+	providerError = "provider_error",
+	other = "other",
+}
+
+/**
+ * Whose key paid for a run (or was missing for it). Taken from the key's origin, never
+ * from whether quota was charged. Empty means "not recorded".
+ */
+export enum KeyOwner {
+	genum = "genum",
+	org = "org",
+	custom = "custom",
+}
+
+/**
  * The usage half of a log row: every field a trajectory's root row must SUM across its turns
  * rather than copy from the last one. `ZERO_USAGE` in `usage.ts` is the one place these fields
  * are listed.
@@ -93,6 +120,10 @@ export interface LogDocument extends LogUsage {
 	log_lvl: LogLevel;
 	log_type: LogType;
 	description?: string;
+	/** Set on ERROR rows; `logUsage` writes `other` when an ERROR row names none. */
+	error_kind?: ErrorKind;
+	/** Whose key the run used; unset when no key was resolved. */
+	key_owner?: KeyOwner;
 
 	// project info
 	orgId: number;
@@ -290,6 +321,8 @@ export interface ClickHouseLogListRow {
 	cost_in_cache_read: number;
 	cost_in_cache_write: number;
 	cost_out_reasoning: number;
+	error_kind: string;
+	key_owner: string;
 }
 
 /** The payload columns, read for one row at a time and never for a list. */

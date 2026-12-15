@@ -41,6 +41,8 @@ const LIST_ROW: ClickHouseLogListRow = {
 	cost_in_cache_read: 0,
 	cost_in_cache_write: 0,
 	cost_out_reasoning: 0,
+	error_kind: "",
+	key_owner: "",
 };
 
 describe("GET_LOGS", () => {

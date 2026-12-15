@@ -80,6 +80,8 @@ export const QUERIES = {
 		cost_in_cache_read,
 		cost_in_cache_write,
 		cost_out_reasoning,
+		error_kind,
+		key_owner,
 		response_ms
 	`,
 

@@ -23,6 +23,8 @@ import type {
 	SourceType,
 	LogLevel,
 	LogType,
+	ErrorKind,
+	KeyOwner,
 } from "./types";
 
 // Helper function to transform a ClickHouse list row to a LogListEntry
@@ -34,6 +36,8 @@ function transformRowToLogListEntry(row: ClickHouseLogListRow): LogListEntry {
 		log_lvl: row.log_lvl as LogLevel,
 		log_type: row.log_type as LogType,
 		description: row.description || undefined,
+		error_kind: (row.error_kind || undefined) as ErrorKind | undefined,
+		key_owner: (row.key_owner || undefined) as KeyOwner | undefined,
 		orgId: row.orgId,
 		project_id: row.project_id,
 		prompt_id: row.prompt_id,

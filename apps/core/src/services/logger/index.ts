@@ -55,7 +55,7 @@ export type {
 	OrganizationDailyUsageStats,
 } from "./logger";
 
-export { SourceType, LogLevel, LogType } from "./types";
+export { SourceType, LogLevel, LogType, ErrorKind, KeyOwner } from "./types";
 
 // Export utilities (if needed externally)
 export { WhereBuilder } from "./where.builder";
