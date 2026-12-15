@@ -3,7 +3,9 @@
 --
 -- A trigger, not application code, records a new grant: quota is raised by hand today (psql,
 -- Prisma Studio), so only the database sees every top-up. Any UPDATE that raises "balance"
--- starts a new grant and re-arms the notices.
+-- starts a new grant and re-arms the notices. An INSERT with a positive "balance" and no
+-- "grantedAmount" (a row created by hand, or by code that predates the grant columns) starts
+-- its grant at that balance; without that it would sit at 0 granted and never be noticed.
 --
 -- The 5 in the backfill is NEW_PERSONAL_ORG_QUOTA_USD (src/constants/quota.ts). Prisma
 -- migrations are static SQL, so it is a literal; src/constants/quota.test.ts pins the two
@@ -37,7 +39,12 @@ WHERE o."id" = q."organizationId";
 CREATE OR REPLACE FUNCTION "OrganizationQuota_track_grant"() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
-    IF NEW."balance" > OLD."balance" THEN
+    IF TG_OP = 'INSERT' THEN
+        IF NEW."grantedAmount" = 0 AND NEW."balance" > 0 THEN
+            NEW."grantedAmount" := NEW."balance";
+            NEW."grantedAt" := (now() AT TIME ZONE 'UTC');
+        END IF;
+    ELSIF NEW."balance" > OLD."balance" THEN
         NEW."grantedAmount" := NEW."balance";
         NEW."grantedAt" := (now() AT TIME ZONE 'UTC');
         NEW."notifiedLevel" := 0;
@@ -48,5 +55,5 @@ END;
 $$;
 
 CREATE TRIGGER "OrganizationQuota_track_grant"
-BEFORE UPDATE ON "OrganizationQuota"
+BEFORE INSERT OR UPDATE ON "OrganizationQuota"
 FOR EACH ROW EXECUTE FUNCTION "OrganizationQuota_track_grant"();

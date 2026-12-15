@@ -5,7 +5,7 @@ import { NEW_PERSONAL_ORG_QUOTA_USD, NEW_SHARED_ORG_QUOTA_USD } from "./quota";
 
 const migration = () =>
 	readFileSync(
-		resolve(process.cwd(), "prisma/migrations/20261219090000_add_quota_grants/migration.sql"),
+		resolve(__dirname, "../../prisma/migrations/20261219090000_add_quota_grants/migration.sql"),
 		"utf8",
 	);
 
@@ -23,6 +23,12 @@ describe("quota constants", () => {
 		);
 		const backfill = sql.slice(sql.indexOf('UPDATE "OrganizationQuota" q'));
 		expect(backfill.slice(0, backfill.indexOf(";"))).not.toMatch(/"notifiedAt"/);
+	});
+
+	it("the top-up trigger also starts the grant of an inserted row", () => {
+		const sql = migration();
+		expect(sql).toContain('BEFORE INSERT OR UPDATE ON "OrganizationQuota"');
+		expect(sql).toMatch(/IF NEW\."grantedAmount" = 0 AND NEW\."balance" > 0 THEN/);
 	});
 
 	it("a new shared organization is given nothing", () => {
