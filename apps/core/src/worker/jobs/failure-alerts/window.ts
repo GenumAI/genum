@@ -7,6 +7,7 @@
 import { CLICKHOUSE_TABLES, clickhouseClient } from "@/services/logger/client";
 import { formatClickHouseTimestamp, parseClickHouseTimestamp } from "@/services/logger/mappers";
 import { QUOTE_64BIT_INTEGERS } from "@/services/logger/queries";
+import { ErrorKind, KeyOwner } from "@/services/logger/types";
 
 import { PROMPTS_MAX, SAMPLE_MAX_CHARS, WINDOW_MS } from "./limits";
 
@@ -84,4 +85,77 @@ export async function queryFailureWindow(now: Date, signal: AbortSignal): Promis
 	});
 	const rows = (await result.json()) as Record<string, unknown>[];
 	return rows.map(toFailureGroup);
+}
+
+/** One registry-or-not model's `provider_model_gone` failures, over Genum and org keys. */
+export type ModelGoneGroup = {
+	vendor: string;
+	model: string;
+	errors: number;
+	/** Of `errors`, those on Genum's own key. */
+	genumErrors: number;
+	successes: number;
+	/** Distinct organizations with an error, uncapped. */
+	orgCount: number;
+	promptIds: number[];
+	lastErrorAt: Date;
+};
+
+/**
+ * Per model, not per organization: a vendor that removes a model early breaks it for every
+ * key at once, and only the operator can ship `.retired(...)`. Organizations' own keys count
+ * too, because a model the registry still lists is Genum's to fix whoever's key found out.
+ *
+ * Errors gate on `log_lvl` AND on the kind; old rows read `other`, so they never match.
+ * Successes gate on level alone. Custom keys are excluded: their models are not the registry's.
+ * `genum_errors` and `org_count` let routing tell a removed model from one organization's
+ * key that lacks access to it (OpenAI answers that with the same 404 `model_not_found`).
+ */
+export function modelGoneWindowSql(table: string): string {
+	const gone = `log_lvl = 'ERROR' AND error_kind = '${ErrorKind.providerModelGone}'`;
+	return `SELECT * FROM (
+	SELECT vendor, model,
+		countIf(${gone}) AS errors,
+		countIf(${gone} AND key_owner = '${KeyOwner.genum}') AS genum_errors,
+		countIf(log_lvl != 'ERROR') AS successes,
+		uniqIf(orgId, ${gone}) AS org_count,
+		groupUniqArrayIf(${PROMPTS_MAX})(prompt_id, ${gone} AND prompt_id != 0) AS prompt_ids,
+		maxIf(timestamp, ${gone}) AS last_error_at
+	FROM ${table}
+	WHERE timestamp >= {from: DateTime64(3)} AND timestamp <= {to: DateTime64(3)}
+		AND source != 'otlp' AND key_owner IN ('${KeyOwner.genum}', '${KeyOwner.org}')
+	GROUP BY vendor, model
+) WHERE errors > 0`;
+}
+
+export function toModelGoneGroup(row: Record<string, unknown>): ModelGoneGroup {
+	const ids = (v: unknown) => (Array.isArray(v) ? v.map(Number).slice(0, PROMPTS_MAX) : []);
+	return {
+		vendor: String(row.vendor ?? ""),
+		model: String(row.model ?? ""),
+		errors: Number(row.errors ?? 0),
+		genumErrors: Number(row.genum_errors ?? 0),
+		successes: Number(row.successes ?? 0),
+		orgCount: Number(row.org_count ?? 0),
+		promptIds: ids(row.prompt_ids),
+		lastErrorAt: parseClickHouseTimestamp(String(row.last_error_at ?? "")),
+	};
+}
+
+export async function queryModelGoneWindow(
+	now: Date,
+	signal: AbortSignal,
+): Promise<ModelGoneGroup[]> {
+	const result = await clickhouseClient.query({
+		query: modelGoneWindowSql(CLICKHOUSE_TABLES.LOGS),
+		query_params: {
+			from: formatClickHouseTimestamp(new Date(now.getTime() - WINDOW_MS)),
+			to: formatClickHouseTimestamp(now),
+		},
+		format: "JSONEachRow",
+		clickhouse_settings: QUOTE_64BIT_INTEGERS,
+		abort_signal: signal,
+	});
+	const rows = (await result.json()) as Record<string, unknown>[];
+	return rows.map(toModelGoneGroup);
 }

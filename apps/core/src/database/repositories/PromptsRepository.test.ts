@@ -291,6 +291,12 @@ describe("PromptsRepository.movePromptOffModel", () => {
 					},
 				),
 			},
+			retiredModelMove: {
+				upsert: vi.fn(async ({ create }: { create: { target: string } }) => {
+					order.push(`record:${create.target}`);
+					return {};
+				}),
+			},
 			branch: { findFirst: vi.fn(async () => ({ id: 3 })) },
 			promptVersion: {
 				findFirst: vi.fn(async () => ({
@@ -315,20 +321,33 @@ describe("PromptsRepository.movePromptOffModel", () => {
 		);
 		return { tx, repo, order };
 	}
+	const record = {
+		organizationId: 4,
+		vendor: "OPENAI",
+		fromModel: "gpt-a",
+		toModel: "gpt-b",
+		retiredOn: "2026-12-11",
+	};
 	const move = {
-		draft: { languageModelId: 2, languageModelConfig: { a: 1 } },
+		draft: {
+			languageModelId: 2,
+			languageModelConfig: { a: 1 },
+			changes: ["temperature: 0.2 → (dropped)"],
+		},
 		commit: {
 			model: { languageModelId: 2, languageModelConfig: { a: 1 } },
 			message: "Move",
 			authorId: 7,
+			changes: ["max_tokens: 100000 → 32768"],
 		},
+		record,
 	};
 
 	it("moves draft and commit inside one transaction", async () => {
 		const { tx, repo, order } = setup(1, 1);
 		const res = await repo.movePromptOffModel(10, 1, move);
 		expect(res).toEqual({ draft: true, commit: true });
-		expect(order).toEqual(["lock", "draft", "commit"]);
+		expect(order).toEqual(["lock", "draft", "record:draft", "commit", "record:commit"]);
 		// A tagged template: its string parts first, then each interpolated value.
 		const [sql, ...values] = tx.$executeRaw.mock.calls[0];
 		expect(sql.join("?")).toBe(
@@ -348,6 +367,60 @@ describe("PromptsRepository.movePromptOffModel", () => {
 		expect(res).toEqual({ draft: false, commit: false });
 		expect(order).toEqual(["lock"]);
 		expect(tx.promptVersion.create).not.toHaveBeenCalled();
+	});
+
+	it("records the draft and the commit it moved, in the transaction", async () => {
+		const { tx, repo, order } = setup(1, 1);
+		await repo.movePromptOffModel(10, 1, move);
+		expect(order).toEqual(["lock", "draft", "record:draft", "commit", "record:commit"]);
+		const [draftCall, commitCall] = tx.retiredModelMove.upsert.mock.calls.map(
+			(c) => c[0] as unknown as Record<string, Record<string, unknown>>,
+		);
+		expect(draftCall.where).toEqual({
+			promptId_fromModel_toModel_target: {
+				promptId: 10,
+				fromModel: "gpt-a",
+				toModel: "gpt-b",
+				target: "draft",
+			},
+		});
+		expect(draftCall.create).toEqual({
+			organizationId: 4,
+			promptId: 10,
+			target: "draft",
+			vendor: "OPENAI",
+			fromModel: "gpt-a",
+			toModel: "gpt-b",
+			retiredOn: "2026-12-11",
+			changes: ["temperature: 0.2 → (dropped)"],
+			at: expect.any(Date),
+		});
+		expect(draftCall.update).toEqual({
+			organizationId: 4,
+			changes: ["temperature: 0.2 → (dropped)"],
+			retiredOn: "2026-12-11",
+			at: expect.any(Date),
+			notifiedAt: null,
+		});
+		expect(commitCall.create).toMatchObject({
+			target: "commit",
+			changes: ["max_tokens: 100000 → 32768"],
+		});
+	});
+
+	it("records nothing it did not move", async () => {
+		const { tx, repo } = setup(2, 2);
+		await repo.movePromptOffModel(10, 1, move);
+		expect(tx.retiredModelMove.upsert).not.toHaveBeenCalled();
+	});
+
+	it("does not leak changes into the prompt write", async () => {
+		const { tx, repo } = setup(1, 1);
+		await repo.movePromptOffModel(10, 1, move);
+		expect(tx.prompt.updateMany.mock.calls[0][0]).toEqual({
+			where: { id: 10, languageModelId: 1 },
+			data: { languageModelId: 2, languageModelConfig: { a: 1 } },
+		});
 	});
 });
 
@@ -377,5 +450,75 @@ describe("PromptsRepository.getPromptsByIds", () => {
 			where: { id: { in: [3, 9] } },
 			select: { id: true, name: true, projectId: true },
 		});
+	});
+});
+
+describe("PromptsRepository.getPromptsOnModelsByOrg", () => {
+	const make = (
+		superset: { id: number; name: string; projectId: number; languageModelId: number }[],
+		productive: { languageModelId: number; promptId: number }[],
+	) => {
+		const prisma = {
+			promptVersion: {
+				findMany: vi.fn().mockResolvedValue(
+					productive.map((v) => ({
+						languageModelId: v.languageModelId,
+						branch: { promptId: v.promptId },
+					})),
+				),
+			},
+		};
+		const repo = new PromptsRepository(
+			prisma as unknown as PrismaClient,
+			{} as unknown as SystemRepository,
+			{} as unknown as LanguageModelsRepository,
+		);
+		const getPromptsOnModels = vi.spyOn(repo, "getPromptsOnModels").mockResolvedValue(
+			superset.map((p) => ({
+				...p,
+				project: { organizationId: 4 },
+			})) as unknown as Awaited<ReturnType<PromptsRepository["getPromptsOnModels"]>>,
+		);
+		return { prisma, repo, getPromptsOnModels };
+	};
+
+	it("ignores a non-productive master commit", async () => {
+		// An old master commit on 5 put it in the superset; the productive one is on 9.
+		const { repo } = make(
+			[{ id: 1, name: "p1", projectId: 3, languageModelId: 9 }],
+			[{ promptId: 1, languageModelId: 9 }],
+		);
+		expect(await repo.getPromptsOnModelsByOrg([5])).toEqual([]);
+	});
+
+	it("lists draft and commit models", async () => {
+		const { repo, prisma } = make(
+			[{ id: 2, name: "p2", projectId: 3, languageModelId: 5 }],
+			[{ promptId: 2, languageModelId: 6 }],
+		);
+		expect(await repo.getPromptsOnModelsByOrg([5, 6])).toEqual([
+			{ id: 2, name: "p2", projectId: 3, organizationId: 4, modelIds: [5, 6] },
+		]);
+		expect(prisma.promptVersion.findMany).toHaveBeenCalledWith({
+			where: { branch: { name: "master", promptId: { in: [2] } } },
+			orderBy: { id: "desc" },
+			distinct: ["branchId"],
+			select: { languageModelId: true, branch: { select: { promptId: true } } },
+		});
+	});
+
+	it("dedupes a draft and commit on the same model", async () => {
+		const { repo } = make(
+			[{ id: 2, name: "p2", projectId: 3, languageModelId: 5 }],
+			[{ promptId: 2, languageModelId: 5 }],
+		);
+		expect((await repo.getPromptsOnModelsByOrg([5]))[0].modelIds).toEqual([5]);
+	});
+
+	it("no query for no models", async () => {
+		const { repo, prisma, getPromptsOnModels } = make([], []);
+		expect(await repo.getPromptsOnModelsByOrg([])).toEqual([]);
+		expect(getPromptsOnModels).not.toHaveBeenCalled();
+		expect(prisma.promptVersion.findMany).not.toHaveBeenCalled();
 	});
 });

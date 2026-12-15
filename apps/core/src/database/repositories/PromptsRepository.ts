@@ -16,6 +16,14 @@ import {
 
 type ModelSettings = { languageModelId: number; languageModelConfig: Prisma.InputJsonValue };
 
+export type PromptOnModel = {
+	id: number;
+	name: string;
+	projectId: number;
+	organizationId: number;
+	modelIds: number[];
+};
+
 export class PromptsRepository {
 	private prisma: PrismaClient;
 	private systemRepository: SystemRepository;
@@ -601,23 +609,93 @@ export class PromptsRepository {
 	}
 
 	/**
+	 * Each prompt whose draft or PRODUCTIVE (latest master) commit is on one of `modelIds`,
+	 * with which of them it is on (the draft's and/or the commit's, deduped). An older master
+	 * commit on the model does not count: it is history, and nothing runs it.
+	 */
+	public async getPromptsOnModelsByOrg(modelIds: number[]): Promise<PromptOnModel[]> {
+		if (modelIds.length === 0) return [];
+		const candidates = await this.getPromptsOnModels(modelIds);
+		if (candidates.length === 0) return [];
+		// `distinct` keeps the first row per branch in `orderBy` order: the latest master version.
+		const productive = await this.prisma.promptVersion.findMany({
+			where: { branch: { name: "master", promptId: { in: candidates.map((p) => p.id) } } },
+			orderBy: { id: "desc" },
+			distinct: ["branchId"],
+			select: { languageModelId: true, branch: { select: { promptId: true } } },
+		});
+		const commitModel = new Map(productive.map((v) => [v.branch.promptId, v.languageModelId]));
+		const wanted = new Set(modelIds);
+		const out: PromptOnModel[] = [];
+		for (const p of candidates) {
+			const on = new Set<number>();
+			if (wanted.has(p.languageModelId)) on.add(p.languageModelId);
+			const committed = commitModel.get(p.id);
+			if (committed !== undefined && wanted.has(committed)) on.add(committed);
+			if (on.size === 0) continue;
+			out.push({
+				id: p.id,
+				name: p.name,
+				projectId: p.projectId,
+				organizationId: p.project.organizationId,
+				modelIds: [...on],
+			});
+		}
+		return out;
+	}
+
+	/**
 	 * Moves one prompt's draft and productive commit off `fromModelId` in a single transaction.
 	 *
 	 * A per-prompt advisory lock serialises concurrent seeds, and everything is re-read under
 	 * it: a draft or commit that already moved (another seed, or the author) is left alone, so
 	 * two seeds produce one commit. Returns what was actually written.
+	 *
+	 * Each write that happened is recorded as a `RetiredModelMove` in the same transaction, for
+	 * the organization notice: a move with no record would never be announced, and a record
+	 * with no move would announce a move that did not happen. The upsert makes a second
+	 * identical move (after a rollback, say) pending again instead of silently lost.
 	 */
 	public async movePromptOffModel(
 		promptId: number,
 		fromModelId: number,
 		move: {
-			draft?: ModelSettings;
-			commit?: { model: ModelSettings; message: string; authorId: number };
+			draft?: ModelSettings & { changes: string[] };
+			commit?: { model: ModelSettings; message: string; authorId: number; changes: string[] };
+			record: {
+				organizationId: number;
+				vendor: string;
+				fromModel: string;
+				toModel: string;
+				retiredOn: string;
+			};
 		},
 	): Promise<{ draft: boolean; commit: boolean }> {
 		return await this.prisma.$transaction(async (tx) => {
 			await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext('retired-model-move'), ${promptId})`;
 			const result = { draft: false, commit: false };
+			const { record } = move;
+			const recordMove = async (target: "draft" | "commit", changes: string[]) => {
+				const at = new Date();
+				await tx.retiredModelMove.upsert({
+					where: {
+						promptId_fromModel_toModel_target: {
+							promptId,
+							fromModel: record.fromModel,
+							toModel: record.toModel,
+							target,
+						},
+					},
+					create: { ...record, promptId, target, changes, at },
+					update: {
+						organizationId: record.organizationId,
+						changes,
+						retiredOn: record.retiredOn,
+						at,
+						notifiedAt: null,
+					},
+				});
+			};
 
 			if (move.draft) {
 				// Conditional on the model it moves from: a draft already moved is not matched.
@@ -629,6 +707,7 @@ export class PromptsRepository {
 					},
 				});
 				result.draft = count === 1;
+				if (result.draft) await recordMove("draft", move.draft.changes);
 			}
 
 			if (move.commit) {
@@ -646,6 +725,7 @@ export class PromptsRepository {
 						tx,
 					);
 					result.commit = true;
+					await recordMove("commit", move.commit.changes);
 				}
 			}
 			return result;

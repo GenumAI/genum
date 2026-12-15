@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { keyId, liveRecipients, observe, qualifies, routeGroup } from "./routing";
-import type { FailureGroup } from "./window";
+import {
+	keyId,
+	liveRecipients,
+	mergeModelGone,
+	modelGoneObservations,
+	type Observation,
+	observe,
+	qualifies,
+	registryStatus,
+	routeGroup,
+} from "./routing";
+import type { FailureGroup, ModelGoneGroup } from "./window";
 
 const SYSTEM = 1;
 
@@ -165,5 +175,128 @@ describe("liveRecipients", () => {
 			"a@x.io",
 			"b@x.io",
 		]);
+	});
+});
+
+// Real registry names: gpt-4o is deprecated (retires 2027-01-14), gpt-5-mini retired,
+// gpt-6.1-terra current.
+const goneGroup = (over: Partial<ModelGoneGroup> = {}): ModelGoneGroup => ({
+	vendor: "OPENAI",
+	model: "gpt-4o",
+	errors: 3,
+	genumErrors: 0,
+	successes: 0,
+	orgCount: 2,
+	promptIds: [7],
+	lastErrorAt: new Date("2026-12-15T10:00:00Z"),
+	...over,
+});
+
+describe("registryStatus", () => {
+	it("reads the registry lifecycle", () => {
+		expect(registryStatus("OPENAI", "gpt-6.1-terra")).toEqual({ status: "current" });
+		expect(registryStatus("OPENAI", "gpt-4o")).toEqual({
+			status: "deprecated",
+			retiresOn: "2027-01-14",
+		});
+		expect(registryStatus("OPENAI", "gpt-5-mini").status).toBe("retired");
+		expect(registryStatus("OPENAI", "my-own-model")).toEqual({ status: "unknown" });
+		expect(registryStatus("NOT_A_VENDOR", "gpt-4o")).toEqual({ status: "unknown" });
+	});
+});
+
+describe("modelGoneObservations", () => {
+	it("alerts on org-key 404s from two organizations for a deprecated model", () => {
+		const [o, ...rest] = modelGoneObservations([goneGroup()]);
+		expect(rest).toEqual([]);
+		expect(o.key).toEqual({
+			scope: "genum",
+			organizationId: null,
+			vendor: "OPENAI",
+			kind: "provider_model_gone",
+		});
+		expect(o).toMatchObject({ errors: 3, successes: 0, promptIds: [7], qualifies: true });
+		expect(o.sample).toContain("(deprecated, retires ");
+		expect(o.sample).toBe(
+			"gpt-4o (deprecated, retires 2027-01-14): 3 errors in 2 organizations. Ship .retired(...) with a replacement.",
+		);
+	});
+
+	it("does not alert on one organization's own key alone", () => {
+		// OpenAI answers a key lacking access to a model with the same 404 model_not_found.
+		const [o] = modelGoneObservations([goneGroup({ orgCount: 1 })]);
+		expect(o.qualifies).toBe(false);
+	});
+
+	it("alerts on one organization once Genum's own key failed too", () => {
+		const [o] = modelGoneObservations([goneGroup({ orgCount: 1, genumErrors: 1 })]);
+		expect(o.qualifies).toBe(true);
+	});
+
+	it("still needs the threshold, however many organizations", () => {
+		const [o] = modelGoneObservations([goneGroup({ errors: 2, orgCount: 2, genumErrors: 2 })]);
+		expect(o.qualifies).toBe(false);
+	});
+
+	it("names the uncapped organization count", () => {
+		const [o] = modelGoneObservations([goneGroup({ errors: 40, orgCount: 25 })]);
+		expect(o.sample).toContain("40 errors in 25 organizations.");
+	});
+
+	it("ignores a retired or unknown model", () => {
+		expect(
+			modelGoneObservations([
+				goneGroup({ model: "gpt-5-mini" }),
+				goneGroup({ model: "my-own-model" }),
+			]),
+		).toEqual([]);
+	});
+
+	it("does not alert while the model still succeeds elsewhere", () => {
+		const [o] = modelGoneObservations([goneGroup({ successes: 1 })]);
+		expect(o.qualifies).toBe(false);
+	});
+
+	it("groups models by vendor and judges each model on its own", () => {
+		const [o] = modelGoneObservations([
+			goneGroup({ errors: 1, promptIds: [1], lastErrorAt: new Date("2026-12-15T10:05:00Z") }),
+			goneGroup({ model: "gpt-6.1-terra", errors: 3, promptIds: [1, 2] }),
+		]);
+		expect(o).toMatchObject({ errors: 4, qualifies: true, promptIds: [1, 2] });
+		expect(o.lastErrorAt).toEqual(new Date("2026-12-15T10:05:00Z"));
+		expect(o.sample).toContain("; gpt-6.1-terra (current): 3 errors in 2 organizations.");
+	});
+});
+
+describe("mergeModelGone", () => {
+	const genumGone = (over: Partial<Observation> = {}): Observation => ({
+		key: { scope: "genum", organizationId: null, vendor: "OPENAI", kind: "provider_model_gone" },
+		errors: 3,
+		successes: 0,
+		promptIds: [],
+		sample: "genum key sample",
+		lastErrorAt: null,
+		qualifies: true,
+		...over,
+	});
+
+	it("replaces the Genum-key observation of the same vendor", () => {
+		const extra = modelGoneObservations([goneGroup()]);
+		const merged = mergeModelGone([genumGone(), observe([group()], SYSTEM)[0]], extra);
+		const gone = merged.filter((o) => keyId(o.key) === "genum:-:OPENAI:provider_model_gone");
+		expect(gone).toHaveLength(1);
+		expect(gone[0].sample).toBe(extra[0].sample);
+		expect(merged).toHaveLength(2);
+	});
+
+	it("adds a qualifying extra no observation has", () => {
+		const extra = modelGoneObservations([goneGroup()]);
+		expect(mergeModelGone([], extra)).toEqual(extra);
+	});
+
+	it("keeps the observation when the extra does not qualify", () => {
+		const extra = [genumGone({ qualifies: false, sample: "extra" })];
+		expect(mergeModelGone([genumGone()], extra)[0].sample).toBe("genum key sample");
+		expect(mergeModelGone([], extra)).toEqual(extra);
 	});
 });

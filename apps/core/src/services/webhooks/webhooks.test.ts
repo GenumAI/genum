@@ -10,7 +10,12 @@ vi.mock("@/env", () => ({ env: mockEnv }));
 const axiosMock = vi.hoisted(() => ({ post: vi.fn() }));
 vi.mock("axios", () => ({ default: axiosMock }));
 
-import { webhooks, type OrgAlertData } from "./webhooks";
+import {
+	webhooks,
+	type ModelLifecycleNoticeData,
+	type ModelLifecycleReminderData,
+	type OrgAlertData,
+} from "./webhooks";
 import { ErrorKind } from "@/services/logger/types";
 
 describe("accountClosureNotice", () => {
@@ -142,6 +147,84 @@ describe("orgAlert", () => {
 		mockEnv.WEBHOOK_URL = "";
 
 		await expect(webhooks.orgAlert(data)).resolves.toBe(false);
+		expect(axiosMock.post).not.toHaveBeenCalled();
+	});
+});
+
+const noticeData: ModelLifecycleNoticeData = {
+	noticeId: "4-2026-12-15",
+	organization: { id: 4, name: "Acme" },
+	recipients: ["owner@acme.io"],
+	models: [
+		{
+			vendor: "OPENAI",
+			name: "gpt-a",
+			displayName: "GPT-A",
+			status: "deprecated",
+			date: "2026-12-22",
+			daysLeft: 7,
+			replacement: { name: "gpt-b", displayName: "GPT-B" },
+			promptCount: 1,
+			prompts: [{ id: 3, name: "Summarize", projectId: 2 }],
+		},
+	],
+	stage: "production",
+};
+
+const reminderData: ModelLifecycleReminderData = {
+	reminderId: "ops-2026-12-15",
+	recipients: ["ops@genum.ai"],
+	models: [
+		{
+			vendor: "OPENAI",
+			name: "gpt-a",
+			displayName: "GPT-A",
+			status: "deprecated",
+			date: "2026-12-22",
+			daysLeft: 7,
+			event: "retiring",
+			message: "GPT-A shuts down in 7 days.",
+			promptCount: 1,
+			organizationCount: 1,
+			prompts: [{ id: 3, name: "Summarize", projectId: 2, organizationId: 4 }],
+		},
+	],
+	stage: "production",
+};
+
+describe.each([
+	["modelLifecycleNotice", (o?: { signal?: AbortSignal }) => webhooks.modelLifecycleNotice(noticeData, o), noticeData],
+	["modelLifecycleReminder", (o?: { signal?: AbortSignal }) => webhooks.modelLifecycleReminder(reminderData, o), reminderData],
+] as const)("%s", (type, post, data) => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockEnv.WEBHOOK_URL = "https://hooks.example.com/genum";
+		axiosMock.post.mockResolvedValue({ data: {} });
+	});
+
+	it("posts { type, data } with a 10 s timeout", async () => {
+		expect(await post()).toBe(true);
+		const [, payload, options] = axiosMock.post.mock.calls[0];
+		expect(payload).toEqual({ type, data });
+		expect(options.timeout).toBe(10_000);
+	});
+
+	it("passes the job's signal", async () => {
+		const { signal } = new AbortController();
+		await post({ signal });
+		expect(axiosMock.post.mock.calls[0][2].signal).toBe(signal);
+	});
+
+	it("returns false instead of throwing when the webhook is down", async () => {
+		axiosMock.post.mockRejectedValue(new Error("connect ECONNREFUSED"));
+		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+		await expect(post()).resolves.toBe(false);
+		spy.mockRestore();
+	});
+
+	it("reports not-delivered when no webhook is configured", async () => {
+		mockEnv.WEBHOOK_URL = "";
+		await expect(post()).resolves.toBe(false);
 		expect(axiosMock.post).not.toHaveBeenCalled();
 	});
 });
