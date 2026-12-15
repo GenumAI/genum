@@ -237,13 +237,22 @@ model AlertIncident {
 No polling: the threshold is crossed at the moment of a charge.
 
 - **`chargeQuota` becomes atomic.** Today it reads the balance and then writes the new one (`OrganizationRepository.ts:343`), so concurrent runs lose charges. It becomes one `UPDATE "OrganizationQuota" SET balance = GREATEST(balance - $x, 0) … RETURNING balance` that also returns the old balance.
-- **`OrganizationQuota` gains `grantedAmount`** (what the organization was given; $5 for personal organizations today) **and `notifiedLevel`** (0, 80 or 100). `notifiedLevel` resets to 0 whenever the balance goes up.
+- **The starting grants become shared constants.** Today they are private fields of `OrganizationRepository` (`PRIVATE_ORG_QUOTA = 5`, `SHARED_ORG_QUOTA = 0`). They move to `src/constants/quota.ts` as `NEW_PERSONAL_ORG_QUOTA_USD = 5` and `NEW_SHARED_ORG_QUOTA_USD = 0`, the amount a new user's personal organization (or a new shared one) is given. Creating an organization sets both `balance` and `grantedAmount` from them.
+- **`OrganizationQuota` gains `grantedAmount Float`, `grantedAt DateTime` and `notifiedLevel Int @default(0)`** (0, 80 or 100). `grantedAmount` is what the organization has to spend since its last top-up, and `grantedAt` is when that top-up happened.
+- **Top-ups are recognised by a Postgres trigger, not by code.** Quota is raised by hand in the database today, and that must keep working without remembering a second column. A `BEFORE UPDATE` trigger on `OrganizationQuota` does this: when `NEW.balance > OLD.balance`, it sets `grantedAmount = NEW.balance`, `grantedAt = now()` and `notifiedLevel = 0`. It fires for any writer, whether code, `psql` or Prisma Studio. A charge only lowers the balance, so the trigger leaves it alone.
+- **Backfill.** We do not know what existing organizations were originally given. The migration sets:
+  - personal organizations: `grantedAmount = GREATEST(5, balance)`, so the default grant, or the current balance where it is higher (an organization raised by hand to $50);
+  - shared organizations: `grantedAmount = balance`;
+  - all: `grantedAt = updatedAt`.
+
+  The `5` is a literal in the SQL, because Prisma migrations are static. A test asserts that it equals `NEW_PERSONAL_ORG_QUOTA_USD`, so the two cannot drift. A personal organization with $0.50 of $5 left is therefore already past 80%, and its next charge sends the notice. That is correct.
+- **Used share** = `1 − balance / grantedAmount`. An organization with `grantedAmount = 0` (a shared one never topped up) gets no quota notices, because it never runs on the Genum key.
 - After a charge, if the used share crossed 80% or 100% and `notifiedLevel` is below that level, a `quotaNotice` event goes to OWNER and ADMIN, and `notifiedLevel` is set.
 - The 100% notice says what happens next ("runs on the Genum key stop; connect your own key"). The `no_provider_key` failures that follow are not alerted separately while the 100% notice is less than 7 days old.
 
 ```ts
 | { type: "quotaNotice"; data: {
-    noticeId: string;              // "<orgId>-<level>-<grant timestamp>"
+    noticeId: string;              // "<orgId>-<level>-<grantedAt>"
     level: 80 | 100;
     organization: { id: number; name: string };
     recipients: string[];
@@ -366,7 +375,7 @@ Independent pull requests:
 - Emails go out as webhooks, delivered by n8n.
 - Prompts are moved by a human-shipped release (A). D and E are possible later.
 - Alerts are routed by key owner. Problems on Genum's key go to the operator once.
-- Quota notices at 80% and 100%.
+- Quota notices at 80% and 100%, measured against `grantedAmount`. A Postgres trigger keeps that column in step with manual top-ups. It is backfilled as `GREATEST(5, balance)` for personal organizations and `balance` for shared ones, and the starting grant is a shared constant.
 - Retention is set by an env value, 7–3650, off by default.
 - No notice is sent after the fact for the v1.13.3 moves.
 
