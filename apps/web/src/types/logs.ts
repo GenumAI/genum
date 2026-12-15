@@ -43,7 +43,8 @@ export interface Log {
 	/**
 	 * The run is older than the log retention setting allows, so its input and output may
 	 * have been deleted. Derived from the row's age, never from its content: deleted text
-	 * reads back as '', exactly like a run that genuinely returned nothing.
+	 * reads back as '', exactly like a run that genuinely returned nothing. Always false on
+	 * a list row: the lists only return runs whose content is still kept.
 	 */
 	content_expired?: boolean;
 }

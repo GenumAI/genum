@@ -256,21 +256,21 @@ export class PromptsController {
 
 		const query = PromptLogsQuerySchema.parse(req.query);
 
-		const [result, retention] = await Promise.all([
-			getPromptLogs(
-				metadata.orgID,
-				metadata.projID,
-				promptId,
-				query.page,
-				query.pageSize,
-				query.fromDate,
-				query.toDate,
-				query.source,
-				query.logLevel,
-				query.query,
-			),
-			getLogRetention(),
-		]);
+		// Read first: the list only shows rows whose content is still kept.
+		const retention = await getLogRetention();
+		const result = await getPromptLogs(
+			metadata.orgID,
+			metadata.projID,
+			promptId,
+			query.page,
+			query.pageSize,
+			query.fromDate,
+			query.toDate,
+			query.source,
+			query.logLevel,
+			query.query,
+			retention.view?.contentExpiredBefore,
+		);
 
 		res.status(200).json({
 			...result,

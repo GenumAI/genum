@@ -96,10 +96,6 @@ export default function LogsTab() {
 				/>
 			</div>
 
-			<div className="pb-4 empty:hidden">
-				<LogRetentionNotice retention={retention} />
-			</div>
-
 			<div className="w-full min-w-0 overflow-x-auto">
 				{isLogsError ? (
 					<div className="p-6 text-center text-destructive">Can't find logs</div>
@@ -172,6 +168,7 @@ export default function LogsTab() {
 						</div>
 					</div>
 				</div>
+				<LogRetentionNotice retention={retention} />
 			</div>
 
 			<LogDetailsDialog

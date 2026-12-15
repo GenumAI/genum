@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import { QUERIES, QUOTE_64BIT_INTEGERS } from "./queries";
-import { WhereBuilder } from "./where.builder";
+import { WhereBuilder, buildWhereConditions } from "./where.builder";
 import type { ClickHouseLogListRow } from "./types";
 
 // `trace_spans` mirrors `CLICKHOUSE_TABLES.TRACE_SPANS` from `./client`, not imported
@@ -110,6 +110,37 @@ describe("WhereBuilder.dateRange", () => {
 		expect(WhereBuilder.forOrg(4).dateRange(undefined, undefined).build().where).toBe(
 			"orgId = {param_0: Int64}",
 		);
+	});
+});
+
+describe("buildWhereConditions content cutoff", () => {
+	const cutoff = new Date("2026-11-15T00:00:00.000Z");
+	const to = new Date("2026-12-15T00:00:00.000Z");
+	const lowerBounds = (where: string) => where.match(/timestamp >= /g)?.length ?? 0;
+	const build = (from: Date | undefined, keptFrom?: Date | null) =>
+		buildWhereConditions(4, 4, undefined, from, to, undefined, undefined, undefined, undefined, keptFrom);
+
+	it("raises a date filter that starts before the cutoff to the cutoff", () => {
+		const { where, params } = build(new Date("2026-10-01T00:00:00.000Z"), cutoff);
+		expect(lowerBounds(where)).toBe(1);
+		expect(params.param_2).toBe("2026-11-15 00:00:00.000");
+	});
+
+	it("keeps a date filter that starts after the cutoff", () => {
+		const { params } = build(new Date("2026-12-01T00:00:00.000Z"), cutoff);
+		expect(params.param_2).toBe("2026-12-01 00:00:00.000");
+	});
+
+	it("uses the cutoff alone when there is no date filter", () => {
+		const { where, params } = build(undefined, cutoff);
+		expect(where).toContain("timestamp >= {param_2: DateTime64(3)}");
+		expect(params.param_2).toBe("2026-11-15 00:00:00.000");
+	});
+
+	it("changes nothing when retention is off", () => {
+		const from = new Date("2026-10-01T00:00:00.000Z");
+		expect(build(from, null)).toEqual(build(from));
+		expect(build(undefined, null).where).not.toContain("timestamp >=");
 	});
 });
 

@@ -131,6 +131,7 @@ export async function getPromptLogs(
 	source?: SourceType,
 	logLevel?: LogLevel,
 	query?: string,
+	contentKeptFrom?: Date | null,
 ): Promise<LogSearchResult> {
 	const from = fromDate ?? moment().subtract(30, "days").toDate();
 	const to = toDate ?? new Date();
@@ -146,6 +147,7 @@ export async function getPromptLogs(
 			logLevel,
 			undefined,
 			query,
+			contentKeptFrom,
 		);
 
 		return await queryLogPage(where, params, page, pageSize);
@@ -233,6 +235,7 @@ export async function getProjectLogs(
 			filters?.logLevel,
 			undefined,
 			filters?.query,
+			filters?.contentKeptFrom,
 		);
 
 		return await queryLogPage(where, params, page, pageSize);

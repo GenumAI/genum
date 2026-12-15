@@ -21,7 +21,11 @@ vi.mock("@/services/sentry/init", () => ({
 	captureSentryMessage: vi.fn(),
 }));
 
-import { getOrganizationDailyUsageStats, getProjectUsageWithDailyStats } from "./stats-queries";
+import {
+	getOrganizationDailyUsageStats,
+	getProjectUsageStats,
+	getProjectUsageWithDailyStats,
+} from "./stats-queries";
 
 const rows = (data: unknown[]) => ({ json: async () => data });
 
@@ -78,5 +82,19 @@ describe("daily usage buckets", () => {
 
 		expect(clickhouse.query.mock.calls[0][0].query_params.timeZone).toBe("Europe/Berlin");
 		expect(stats.map((d) => d.date)).toEqual(["2026-12-14"]);
+	});
+});
+
+describe("stats ignore LOG_CONTENT_RETENTION_DAYS", () => {
+	it("counts runs older than any content cutoff: the window starts where the caller asked", async () => {
+		clickhouse.query.mockReset();
+		clickhouse.query.mockResolvedValue(rows([]));
+		const from = new Date("2025-01-01T00:00:00.000Z");
+
+		await getProjectUsageStats(3, 975, from, new Date("2026-12-15T00:00:00.000Z"));
+
+		const [{ query, query_params }] = clickhouse.query.mock.calls[0];
+		expect(query.match(/timestamp >= /g)).toHaveLength(1);
+		expect(Object.values(query_params)).toContain("2025-01-01 00:00:00.000");
 	});
 });

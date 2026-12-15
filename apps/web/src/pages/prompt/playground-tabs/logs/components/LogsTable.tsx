@@ -1,6 +1,5 @@
 import { memo } from "react";
 import { CheckCircle2, XCircle } from "lucide-react";
-import { ClockCounterClockwise } from "@phosphor-icons/react";
 
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { EmptyState } from "@/pages/info-pages/EmptyState";
@@ -10,7 +9,6 @@ import type { Log, PromptName } from "@/types/logs";
 import { timeAgo } from "@/components/logs/utils/timeAgo";
 import { getPromptName, isPromptDeleted } from "../utils/promptNames";
 import { normalizeVendorName, formatResponseTime } from "../utils/logDetailsHelpers";
-import { CONTENT_EXPIRED_TOOLTIP } from "@/pages/logs/utils/logRetention";
 
 interface LogsTableProps {
 	logs: Log[];
@@ -109,19 +107,6 @@ function LogsTableComponent({
 
 											<td className="w-[180px] p-3 text-center whitespace-nowrap text-xs sm:text-sm">
 												{formatUserLocalDateTime(log.timestamp)}
-												{log.content_expired && (
-													<Tooltip>
-														<TooltipTrigger asChild>
-															<span className="mt-0.5 flex items-center justify-center gap-1 text-[11px] text-muted-foreground">
-																<ClockCounterClockwise className="h-3 w-3" />
-																Content expired
-															</span>
-														</TooltipTrigger>
-														<TooltipContent>
-															<p>{CONTENT_EXPIRED_TOOLTIP}</p>
-														</TooltipContent>
-													</Tooltip>
-												)}
 											</td>
 
 											<td className="hidden lg:table-cell p-3 text-center capitalize truncate">
