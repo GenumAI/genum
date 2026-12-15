@@ -16,6 +16,8 @@ model Organization {
     apiKeys        OrganizationApiKey[]
     disabledModels OrganizationDisabledModel[]
     alertIncidents AlertIncident[]
+    modelNotices      ModelNotice[]
+    retiredModelMoves RetiredModelMove[]
 }
 
 model OrganizationQuota {

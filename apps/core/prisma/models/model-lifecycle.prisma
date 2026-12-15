@@ -1,0 +1,35 @@
+/// One notice an organization was sent about a registry model shutting down, written by the
+/// model-lifecycle worker job only after the webhook delivered it. The date is part of the key,
+/// so a moved shutdown date restarts the milestones. Relates to Organization and never to User.
+model ModelNotice {
+    organizationId Int
+    vendor         String
+    modelName      String
+    date           String // the date this notice announced
+    milestone      Int // days before; 0 = the day; -1 = prompts moved
+    sentAt         DateTime     @default(now())
+    organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+    @@id([organizationId, vendor, modelName, date, milestone])
+}
+
+/// One prompt draft or productive commit the seed moved off a retired model, recorded in the
+/// transaction that made the move, so the organization can be told what moved and what changed.
+model RetiredModelMove {
+    id             Int          @id @default(autoincrement())
+    organizationId Int
+    promptId       Int
+    target         String // draft | commit
+    vendor         String
+    fromModel      String
+    toModel        String
+    retiredOn      String // the retiredOn of fromModel when it moved
+    changes        String[] // formatChange() lines; [] = settings unchanged
+    at             DateTime     @default(now())
+    notifiedAt     DateTime?
+    organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+    prompt         Prompt       @relation(fields: [promptId], references: [id], onDelete: Cascade)
+
+    @@unique([promptId, fromModel, toModel, target])
+    @@index([notifiedAt])
+}

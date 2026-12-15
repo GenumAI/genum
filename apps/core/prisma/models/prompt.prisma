@@ -47,6 +47,8 @@ model Prompt {
     chat         PromptChat[]
     audit        Audit?
 
+    retiredModelMoves RetiredModelMove[]
+
     @@index([projectId])
 }
 
