@@ -128,6 +128,20 @@ describe("OrganizationRepository quota", () => {
 		expect(prisma.$queryRaw).not.toHaveBeenCalled();
 	});
 
+	it("warns about a charge that is not a number, not about a free one", async () => {
+		const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+		await repo.chargeQuota(4, 0);
+		await repo.chargeQuota(4, -1);
+		expect(warn).not.toHaveBeenCalled();
+
+		await repo.chargeQuota(4, Number.NaN);
+		await repo.chargeQuota(4, Number.NEGATIVE_INFINITY);
+		expect(warn).toHaveBeenCalledTimes(2);
+		expect(warn.mock.calls[0][0]).toContain("NaN");
+		warn.mockRestore();
+	});
+
 	it("records only for the grant that was charged", async () => {
 		prisma.organizationQuota.updateMany.mockResolvedValue({ count: 0 });
 		expect(await repo.recordQuotaNotice(4, 80, grantedAt, NOW)).toBe(false);

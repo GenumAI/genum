@@ -385,12 +385,18 @@ export class OrganizationRepository {
 	 * which is the old balance on Postgres 17 (no `RETURNING OLD`). `updatedAt` is set here
 	 * because `@updatedAt` is applied by the Prisma client, which raw SQL bypasses.
 	 *
-	 * Null when there is no quota row, or when `amount` is not a finite positive number: no
+	 * Null when there is no quota row, or when `amount` is not a finite positive number (a
+	 * non-finite one is also warned about, as a pricing bug; 0 and below are free runs): no
 	 * query then, since `'NaN' > x` is true in Postgres and the top-up trigger would take a
 	 * NaN balance for a new grant.
 	 */
 	public async chargeQuota(orgId: number, amount: number): Promise<QuotaCharge | null> {
-		if (!Number.isFinite(amount) || amount <= 0) return null;
+		if (!Number.isFinite(amount)) {
+			// A cost that is not a number is a pricing bug, not a free run: say so.
+			console.warn(`[quota] not charging org ${orgId}: amount ${amount} is not finite`);
+			return null;
+		}
+		if (amount <= 0) return null;
 
 		const rows = await this.prisma.$queryRaw<QuotaCharge[]>`
 			WITH prev AS (
