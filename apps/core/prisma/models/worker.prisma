@@ -1,0 +1,10 @@
+model WorkerJob {
+    name        String    @id
+    slot        DateTime?
+    lockedBy    String?
+    lockedUntil DateTime?
+    lastRunAt   DateTime?
+    lastStatus  String? // ok | error | timeout
+    lastError   String?
+    lastMs      Int?
+}
