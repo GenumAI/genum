@@ -17,7 +17,10 @@ vi.mock("@/database/db", () => ({
 	},
 }));
 
-vi.mock("@/services/access/AccessService", () => ({ getApiKeyByQuota: vi.fn() }));
+vi.mock("@/services/access/AccessService", async (importOriginal) => ({
+	...(await importOriginal<typeof import("@/services/access/AccessService")>()),
+	getApiKeyByQuota: vi.fn(),
+}));
 
 // Resolves, because the caller no longer awaits it: `recordUsage` fires the write off the
 // critical path and attaches a `.catch`, so a mock returning `undefined` would blow up
@@ -32,12 +35,13 @@ vi.mock("@/ai/providers", async (importOriginal) => ({
 }));
 
 import { db } from "@/database/db";
-import { getApiKeyByQuota } from "@/services/access/AccessService";
+import OpenAI from "openai";
+import { getApiKeyByQuota, ProviderKeyMissingError } from "@/services/access/AccessService";
 import { logUsage } from "@/services/logger/logger";
 import { generateOpenAI } from "@/ai/providers";
 import { callPromptModel, runPrompt } from "./run";
 import type { runPromptParams } from "./types";
-import { SourceType } from "@/services/logger";
+import { KeyOwner, SourceType } from "@/services/logger";
 
 const PROMPT = {
 	id: 7,
@@ -179,6 +183,8 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 		consoleError.mockRestore();
 		expect(logUsage).toHaveBeenCalledTimes(1);
 		expect(vi.mocked(logUsage).mock.calls[0][0].description).toBe("provider down");
+		// A plain Error is not a vendor error.
+		expect(vi.mocked(logUsage).mock.calls[0][0].error_kind).toBe("other");
 		expect(db.organization.chargeQuota).not.toHaveBeenCalled();
 	});
 
@@ -200,6 +206,162 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 		});
 		expect(getApiKeyByQuota).not.toHaveBeenCalled();
 		expect(db.organization.chargeQuota).not.toHaveBeenCalled();
+	});
+
+	describe("failure recording", () => {
+		const RETIRED_MODEL = {
+			id: 3,
+			name: "claude-sonnet-4-0",
+			vendor: "ANTHROPIC",
+			promptPrice: 3,
+			completionPrice: 15,
+			apiKeyId: null,
+		};
+
+		it("logs a retired-model refusal as an error, and still refuses with the same 400", async () => {
+			vi.mocked(db.languageModels.getModelById).mockResolvedValue(RETIRED_MODEL as never);
+
+			await expect(runPrompt(params())).rejects.toMatchObject({
+				statusCode: 400,
+				message: expect.stringContaining("Claude Sonnet 4.0 was shut down by Anthropic"),
+			});
+
+			expect(logUsage).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				log_lvl: "ERROR",
+				log_type: "pre",
+				error_kind: "model_retired",
+				vendor: "ANTHROPIC",
+				model: "claude-sonnet-4-0",
+				cost: 0,
+				in: "what is the weather",
+				out: "",
+			});
+			expect(vi.mocked(logUsage).mock.calls[0][0].key_owner).toBeUndefined();
+		});
+
+		it("logs a disabled-model refusal", async () => {
+			vi.mocked(db.languageModels.isModelDisabled).mockResolvedValue(true as never);
+
+			await expect(runPrompt(params())).rejects.toMatchObject({
+				statusCode: 400,
+				message: "This model is disabled for your organization. Please contact your administrator.",
+			});
+
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				log_lvl: "ERROR",
+				log_type: "pre",
+				error_kind: "model_disabled",
+			});
+		});
+
+		it("logs a missing Genum key as no_provider_key owned by genum and still fails the same way", async () => {
+			vi.mocked(getApiKeyByQuota).mockRejectedValue(
+				new ProviderKeyMissingError("System API key not found for OPENAI", KeyOwner.genum),
+			);
+
+			const err = await runPrompt(params()).catch((e) => e);
+
+			expect(err).toBeInstanceOf(ProviderKeyMissingError);
+			expect(err.statusCode).toBeUndefined(); // errorHandler still answers 500
+			expect(logUsage).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				log_lvl: "ERROR",
+				log_type: "pre",
+				error_kind: "no_provider_key",
+				key_owner: "genum",
+				description: "System API key not found for OPENAI",
+			});
+			expect(generateOpenAI).not.toHaveBeenCalled();
+		});
+
+		it("does not log an unrelated failure of the key lookup", async () => {
+			vi.mocked(getApiKeyByQuota).mockRejectedValue(new Error("db down"));
+
+			await expect(runPrompt(params())).rejects.toThrow("db down");
+
+			expect(logUsage).not.toHaveBeenCalled();
+		});
+
+		it("logs a custom provider's missing key as owned by custom", async () => {
+			vi.mocked(db.languageModels.getModelById).mockResolvedValue({
+				id: 3,
+				name: "my-model",
+				vendor: "CUSTOM_OPENAI_COMPATIBLE",
+				promptPrice: 1,
+				completionPrice: 2,
+				apiKeyId: 9,
+			} as never);
+			vi.mocked(db.providerKeys.getApiKeyById).mockResolvedValue(null as never);
+
+			await expect(runPrompt(params())).rejects.toThrow("Custom provider API key not found");
+
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				error_kind: "no_provider_key",
+				key_owner: "custom",
+				log_lvl: "ERROR",
+			});
+		});
+
+		it("logs a refusal itself even when usage is collected", async () => {
+			const collected: unknown[] = [];
+			vi.mocked(db.languageModels.isModelDisabled).mockResolvedValue(true as never);
+
+			await expect(
+				callPromptModel({ ...params(), collectUsage: (d) => collected.push(d) }, []),
+			).rejects.toThrow();
+
+			expect(collected).toEqual([]);
+			expect(logUsage).toHaveBeenCalledTimes(1);
+		});
+
+		it("stamps the key owner on a successful run", async () => {
+			vi.mocked(getApiKeyByQuota).mockResolvedValue({
+				apiKey: { key: "sk-test" },
+				quotaUsed: false,
+				keyOwner: KeyOwner.org,
+			} as never);
+
+			await runPrompt(params());
+
+			const row = vi.mocked(logUsage).mock.calls[0][0];
+			expect(row).toMatchObject({ key_owner: "org", log_lvl: "SUCCESS" });
+			expect(row.error_kind).toBeUndefined();
+		});
+
+		it("stamps genum on a self-hosted fallback that charges nothing", async () => {
+			vi.mocked(getApiKeyByQuota).mockResolvedValue({
+				apiKey: { key: "sk-test" },
+				quotaUsed: false,
+				keyOwner: KeyOwner.genum,
+			} as never);
+
+			await runPrompt(params());
+
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({ key_owner: "genum" });
+			expect(db.organization.chargeQuota).not.toHaveBeenCalled();
+		});
+
+		it("classifies a vendor failure", async () => {
+			vi.mocked(generateOpenAI).mockRejectedValue(
+				OpenAI.APIError.generate(
+					401,
+					{ error: { code: "invalid_api_key", message: "Incorrect API key provided" } },
+					undefined,
+					new Headers(),
+				),
+			);
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+			await expect(runPrompt(params())).rejects.toThrow();
+
+			consoleError.mockRestore();
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				log_type: "ae",
+				error_kind: "provider_auth",
+				key_owner: "genum",
+			});
+		});
 	});
 
 	it("still runs a deprecated model", async () => {

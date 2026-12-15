@@ -16,13 +16,21 @@ import type { ModelConfigParameters } from "../models/types";
 import { getEffectivePrices } from "../models/pricing";
 import { retiredModelMessage } from "../models/lifecycle";
 import { generateAnthropic } from "../providers/anthropic/generate";
-import { getApiKeyByQuota } from "@/services/access/AccessService";
+import { getApiKeyByQuota, ProviderKeyMissingError } from "@/services/access/AccessService";
 import { transcribeOpenAI } from "../providers/openai/speech";
 import type { runPromptParams, SystemPrompt } from "./types";
 import { getSystemPrompt, SYSTEM_PROMPTS } from "./system";
-import { type LogDocument, LogLevel, LogType, SourceType } from "@/services/logger";
+import {
+	ErrorKind,
+	KeyOwner,
+	type LogDocument,
+	LogLevel,
+	LogType,
+	SourceType,
+} from "@/services/logger";
 import { toLogPlaceholders } from "@/services/logger/mappers";
 import { ZERO_USAGE } from "@/services/logger/usage";
+import { classifyProviderError } from "../providers/errors";
 import { captureSentryException } from "@/services/sentry/init";
 import { HttpError } from "@/utils/errors";
 
@@ -41,6 +49,45 @@ function recordUsage(document: LogDocument): void {
 		console.error("Failed to record run in ClickHouse:", error);
 		captureSentryException(error, { error_type: "clickhouse_log_write" });
 	});
+}
+
+/**
+ * Records a run refused before the vendor was called, and returns the error so the call
+ * site can `throw refuse(...)` -- the caller still gets the very same error object.
+ *
+ * Written through `recordUsage`, never `collectUsage`: a refused turn of a collected run
+ * (trajectory replay, playground) must still leave its own row, because the exception
+ * means the collector never writes anything for it. `pre` rather than `ae`, because the
+ * vendor was never called. `description` is `error.message` only -- never the input.
+ */
+function refusal(
+	data: runPromptParams,
+	model: { vendor: string; name: string },
+	runIds: { runOrgId: number; runProjectId: number; runUserId: number | undefined },
+	error: Error,
+	kind: ErrorKind,
+	keyOwner?: KeyOwner,
+): Error {
+	recordUsage({
+		source: data.source,
+		log_type: LogType.PromptRunError,
+		log_lvl: LogLevel.error,
+		error_kind: kind,
+		key_owner: keyOwner,
+		orgId: runIds.runOrgId,
+		project_id: runIds.runProjectId,
+		prompt_id: data.prompt.id,
+		vendor: model.vendor,
+		model: model.name,
+		...ZERO_USAGE,
+		in: data.question,
+		out: "",
+		description: error.message,
+		user_id: runIds.runUserId,
+		testcase_id: data.testcase_id ? data.testcase_id : undefined,
+		api_key_id: data.api_key_id ? data.api_key_id : undefined,
+	});
+	return error;
 }
 
 export async function initSystemPromptsConfig() {
@@ -151,38 +198,59 @@ async function resolvePromptRun(data: runPromptParams) {
 	}
 
 	// Before the key and quota are touched: the vendor would refuse it anyway.
+	// Bound to this run, so each refusal below is one short line.
+	const refuse = (error: Error, kind: ErrorKind, keyOwner?: KeyOwner) =>
+		refusal(data, model, { runOrgId, runProjectId, runUserId }, error, kind, keyOwner);
+
 	const retired = retiredModelMessage(model);
 	if (retired) {
-		throw new HttpError(400, retired);
+		throw refuse(new HttpError(400, retired), ErrorKind.modelRetired);
 	}
 
 	// Enforce org-level model restrictions for non-system runs
 	const isDisabled = await db.languageModels.isModelDisabled(runOrgId, model.id);
 	if (isDisabled) {
-		throw new HttpError(
-			400,
-			"This model is disabled for your organization. Please contact your administrator.",
+		throw refuse(
+			new HttpError(
+				400,
+				"This model is disabled for your organization. Please contact your administrator.",
+			),
+			ErrorKind.modelDisabled,
 		);
 	}
 
 	// For custom providers, get API key and baseUrl from the model's linked apiKey
 	let apiKey: { key: string; baseUrl?: string | null };
 	let quotaUsed = false;
+	let keyOwner: KeyOwner;
 	let baseUrl: string | undefined;
 
 	if (model.apiKeyId) {
 		// Custom provider model - get API key directly from the model's linked key
 		const customApiKey = await db.providerKeys.getApiKeyById(data.userOrgId, model.apiKeyId);
 		if (!customApiKey) {
-			throw new Error("Custom provider API key not found");
+			throw refuse(
+				new Error("Custom provider API key not found"),
+				ErrorKind.noProviderKey,
+				KeyOwner.custom,
+			);
 		}
+		keyOwner = KeyOwner.custom;
 		apiKey = { key: customApiKey.key, baseUrl: customApiKey.baseUrl };
 		baseUrl = customApiKey.baseUrl || undefined;
 	} else {
 		// Standard provider - get API key based on quota
-		const result = await getApiKeyByQuota(quota, data.userOrgId, model.vendor);
-		apiKey = result.apiKey;
-		quotaUsed = result.quotaUsed;
+		try {
+			const result = await getApiKeyByQuota(quota, data.userOrgId, model.vendor);
+			apiKey = result.apiKey;
+			quotaUsed = result.quotaUsed;
+			keyOwner = result.keyOwner;
+		} catch (error) {
+			if (error instanceof ProviderKeyMissingError) {
+				throw refuse(error, ErrorKind.noProviderKey, error.keyOwner);
+			}
+			throw error;
+		}
 	}
 
 	// Placeholders. Definitions come from the same object the text came from: for a
@@ -201,6 +269,7 @@ async function resolvePromptRun(data: runPromptParams) {
 		apiKey,
 		baseUrl,
 		quotaUsed,
+		keyOwner,
 		instruction,
 		render,
 		runOrgId,
@@ -217,6 +286,7 @@ export async function runPrompt(data: runPromptParams) {
 		apiKey,
 		baseUrl,
 		quotaUsed,
+		keyOwner,
 		instruction,
 		render,
 		runOrgId,
@@ -286,6 +356,7 @@ export async function runPrompt(data: runPromptParams) {
 			placeholders: toLogPlaceholders(render.resolved),
 			testcase_id: data.testcase_id ? data.testcase_id : undefined,
 			api_key_id: data.api_key_id ? data.api_key_id : undefined,
+			key_owner: keyOwner,
 		};
 
 		// One turn of an agentic replay is not a run of the prompt: N turns logged as N
@@ -317,6 +388,8 @@ export async function runPrompt(data: runPromptParams) {
 			source: data.source,
 			log_type: LogType.AIError,
 			log_lvl: LogLevel.error,
+			error_kind: classifyProviderError(error),
+			key_owner: keyOwner,
 			orgId: runOrgId,
 			project_id: runProjectId,
 			prompt_id: prompt.id,
@@ -368,7 +441,7 @@ export async function transcribe(
 		throw new Error("Quota not found");
 	}
 
-	const { apiKey } = await getApiKeyByQuota(quota, userOrgId, AiVendor.OPENAI); // OpenAI is hardcoded for now. whisper-1 stt model is used
+	const { apiKey, keyOwner } = await getApiKeyByQuota(quota, userOrgId, AiVendor.OPENAI); // OpenAI is hardcoded for now. whisper-1 stt model is used
 
 	const transcription = await transcribeOpenAI(apiKey.key, audio); // todo: refactor
 
@@ -383,6 +456,7 @@ export async function transcribe(
 		vendor: "OPENAI",
 		model: "whisper-1",
 		...ZERO_USAGE,
+		key_owner: keyOwner,
 		in: `**binary audio** from user ${user_email}(${user_id})`,
 		out: transcription,
 	});
