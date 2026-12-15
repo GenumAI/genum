@@ -94,11 +94,11 @@ export async function migrateRetiredModelPrompts(
 		// An organization can switch a model off; moving its prompts onto it would break them
 		// as surely as the retired one. Nothing is moved for the prompt, and the log says why.
 		const orgId = prompt.project.organizationId;
+		const checked = new Set<number>();
 		for (const entry of [draftTarget, commitTarget]) {
-			if (
-				entry &&
-				!(await database.languageModels.isModelAvailableForOrg(orgId, entry.target.id))
-			) {
+			if (!entry || checked.has(entry.target.id)) continue;
+			checked.add(entry.target.id);
+			if (!(await database.languageModels.isModelAvailableForOrg(orgId, entry.target.id))) {
 				console.log(
 					`  prompt ${prompt.id} "${prompt.name}" (project ${prompt.projectId}): ` +
 						`NOT moved — ${entry.target.name} is disabled for organization ${orgId}`,
@@ -183,12 +183,17 @@ export async function migrateRetiredModelPrompts(
 					`out ${usd(move.retired.completionPrice)} → ${usd(move.target.completionPrice)}`,
 			);
 		}
-		const testcases = (await database.testcases.countByStatusForPrompt(prompt.id)).reduce(
-			(sum, row) => sum + row._count,
-			0,
-		);
-		if (testcases > 0) {
-			console.log(`    ${testcases} testcases may need new expected outputs`);
+		// Only a hint, and the prompt has already moved: a failure here must not report it unmoved.
+		try {
+			const testcases = (await database.testcases.countByStatusForPrompt(prompt.id)).reduce(
+				(sum, row) => sum + row._count,
+				0,
+			);
+			if (testcases > 0) {
+				console.log(`    ${testcases} testcases may need new expected outputs`);
+			}
+		} catch (error) {
+			console.warn(`  could not count testcases of prompt ${prompt.id}:`, error);
 		}
 		return moved;
 	}

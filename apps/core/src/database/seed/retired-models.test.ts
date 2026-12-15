@@ -21,6 +21,7 @@ const MODELS = [
 	model(5, "gpt-5.1"), // deprecated, still runs
 	model(6, "gpt-5-mini", 99), // a custom provider's model that only shares the name
 	model(7, "gpt-4.1-nano"), // retired -> gpt-6-luna
+	model(8, "gpt-5-pro"), // retired -> gpt-6.1-sol
 ];
 
 type Row = {
@@ -87,6 +88,7 @@ describe("migrateRetiredModelPrompts", () => {
 	beforeEach(() => {
 		vi.spyOn(console, "log").mockImplementation(() => {});
 		vi.spyOn(console, "error").mockImplementation(() => {});
+		vi.spyOn(console, "warn").mockImplementation(() => {});
 	});
 
 	it("moves a mini prompt's draft and productive commit to GPT-6 Luna", async () => {
@@ -284,5 +286,79 @@ describe("migrateRetiredModelPrompts", () => {
 		await migrateRetiredModelPrompts(db as unknown as Database, 7, { dryRun: true });
 
 		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("settings unchanged"));
+	});
+
+	// GPT-5 pro only ever reasoned at high effort; a move must not start it at Sol's lowest.
+	it("gpt-5-pro → gpt-6.1-sol keeps reasoning high", async () => {
+		const db = makeDb(
+			[{ id: 30, languageModelId: 8, languageModelConfig: { reasoning_effort: "high" } }],
+			{ 30: commit(8, {}) },
+		);
+
+		await migrateRetiredModelPrompts(db as unknown as Database, 7);
+
+		const [, from, move] = moveCalls(db)[0];
+		expect(from).toBe(8);
+		expect(move.draft).toMatchObject({
+			languageModelId: 4,
+			languageModelConfig: expect.objectContaining({ reasoning_effort: "high" }),
+		});
+		// The commit never stored an effort (GPT-5 pro declared none): it ran at high all the same.
+		expect(move.commit?.model).toMatchObject({
+			languageModelId: 4,
+			languageModelConfig: expect.objectContaining({ reasoning_effort: "high" }),
+		});
+	});
+
+	it("moves a draft and a commit on different retired models in a call each", async () => {
+		const db = makeDb([{ id: 31, languageModelId: 1, languageModelConfig: {} }], {
+			31: commit(3),
+		});
+
+		const result = await migrateRetiredModelPrompts(db as unknown as Database, 7);
+
+		expect(result).toEqual({ drafts: 1, commits: 1, skipped: 0 });
+		const calls = moveCalls(db);
+		expect(calls).toHaveLength(2);
+		const byFrom = Object.fromEntries(calls.map(([, from, move]) => [from, move]));
+		expect(byFrom[1].draft).toMatchObject({ languageModelId: 2 });
+		expect(byFrom[1].commit).toBeUndefined();
+		expect(byFrom[3].draft).toBeUndefined();
+		expect(byFrom[3].commit).toMatchObject({
+			model: expect.objectContaining({ languageModelId: 4 }),
+			message: "Move to gpt-6.1-sol: gpt-5 was shut down on 2026-12-11",
+		});
+	});
+
+	it("asks once whether a target is enabled when draft and commit share it", async () => {
+		const db = makeDb([{ id: 32, languageModelId: 1, languageModelConfig: {} }], {
+			32: commit(7),
+		});
+
+		await migrateRetiredModelPrompts(db as unknown as Database, 7);
+
+		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledTimes(1);
+		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(1, 2);
+		expect(moveCalls(db)).toHaveLength(2);
+	});
+
+	// The testcase count is only a hint printed after the write: failing it must not report the
+	// prompt as unmoved, nor leave it out of the totals.
+	it("counts a moved prompt even when its testcases cannot be counted", async () => {
+		const db = makeDb([{ id: 33, languageModelId: 1, languageModelConfig: {} }], {
+			33: commit(1),
+		});
+		db.testcases.countByStatusForPrompt.mockRejectedValue(new Error("boom"));
+
+		const result = await migrateRetiredModelPrompts(db as unknown as Database, 7);
+
+		expect(result).toEqual({ drafts: 1, commits: 1, skipped: 0 });
+		expect(console.error).not.toHaveBeenCalledWith(
+			expect.stringContaining("prompt 33"),
+			expect.anything(),
+		);
+		expect(console.log).toHaveBeenCalledWith(
+			expect.stringContaining("Moved off shut-down models: 1 prompt drafts, 1 productive commits"),
+		);
 	});
 });
