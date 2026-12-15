@@ -174,6 +174,16 @@ describe("AccessService", () => {
 				).rejects.toThrow(`User API key not found for ${mockVendor}`);
 			});
 
+			it("treats an empty stored key as missing once quota is spent", async () => {
+				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue({
+					key: "",
+				} as never);
+
+				await expect(
+					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
+				).rejects.toMatchObject({ name: "ProviderKeyMissingError", keyOwner: "org" });
+			});
+
 			it("names the organization as the missing key's owner once quota is spent", async () => {
 				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue(null);
 

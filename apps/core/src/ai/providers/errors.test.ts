@@ -139,6 +139,15 @@ describe("classifyProviderError", () => {
 			ErrorKind.providerBilling,
 		],
 		[
+			"gemini unsupported location",
+			gemini(400, {
+				code: 400,
+				message: "User location is not supported for the API use.",
+				status: "FAILED_PRECONDITION",
+			}),
+			ErrorKind.providerError,
+		],
+		[
 			"gemini prepayment depleted",
 			gemini(429, {
 				code: 429,

@@ -384,11 +384,17 @@ export async function runPrompt(data: runPromptParams) {
 	} catch (error) {
 		console.error(error);
 
+		let errorKind = classifyProviderError(error);
+		// A 404 from a custom endpoint is far more likely a wrong baseUrl than a removed model.
+		if (keyOwner === KeyOwner.custom && errorKind === ErrorKind.providerModelGone) {
+			errorKind = ErrorKind.providerError;
+		}
+
 		recordUsage({
 			source: data.source,
 			log_type: LogType.AIError,
 			log_lvl: LogLevel.error,
-			error_kind: classifyProviderError(error),
+			error_kind: errorKind,
 			key_owner: keyOwner,
 			orgId: runOrgId,
 			project_id: runProjectId,

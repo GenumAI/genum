@@ -342,6 +342,54 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 			expect(db.organization.chargeQuota).not.toHaveBeenCalled();
 		});
 
+		it("records a custom provider's 404 as provider_error, not a gone model", async () => {
+			vi.mocked(db.languageModels.getModelById).mockResolvedValue({
+				id: 3,
+				name: "my-model",
+				vendor: "CUSTOM_OPENAI_COMPATIBLE",
+				promptPrice: 1,
+				completionPrice: 2,
+				apiKeyId: 9,
+			} as never);
+			vi.mocked(db.providerKeys.getApiKeyById).mockResolvedValue({
+				key: "k",
+				baseUrl: "http://x",
+			} as never);
+			vi.mocked(generateOpenAI).mockRejectedValue(
+				OpenAI.APIError.generate(
+					404,
+					{ error: { message: "Not found" } },
+					undefined,
+					new Headers(),
+				),
+			);
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+
+			await expect(runPrompt(params())).rejects.toThrow();
+
+			consoleError.mockRestore();
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				error_kind: "provider_error",
+				key_owner: "custom",
+			});
+		});
+
+		it("still surfaces the original 400 when logging the refusal fails", async () => {
+			vi.mocked(db.languageModels.getModelById).mockResolvedValue(RETIRED_MODEL as never);
+			vi.mocked(logUsage).mockRejectedValueOnce(new Error("ch down"));
+			const consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+			const unhandled = vi.fn();
+			process.on("unhandledRejection", unhandled);
+
+			await expect(runPrompt(params())).rejects.toMatchObject({ statusCode: 400 });
+			await new Promise((resolve) => setTimeout(resolve, 10));
+
+			process.off("unhandledRejection", unhandled);
+			consoleError.mockRestore();
+			expect(logUsage).toHaveBeenCalledTimes(1);
+			expect(unhandled).not.toHaveBeenCalled();
+		});
+
 		it("classifies a vendor failure", async () => {
 			vi.mocked(generateOpenAI).mockRejectedValue(
 				OpenAI.APIError.generate(

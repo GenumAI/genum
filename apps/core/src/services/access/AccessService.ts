@@ -93,7 +93,7 @@ export async function getApiKeyByQuota(quota: OrganizationQuota, orgId: number, 
 
 		// Quota spent - the organization runs on its own key from here on.
 		const userApiKey = await db.providerKeys.getOrganizationApiKey(orgId, vendor);
-		if (!userApiKey) {
+		if (!userApiKey?.key) {
 			throw new ProviderKeyMissingError(`User API key not found for ${vendor}`, KeyOwner.org);
 		}
 		return { apiKey: userApiKey, quotaUsed: false, keyOwner: KeyOwner.org };

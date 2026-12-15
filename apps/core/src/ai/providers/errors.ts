@@ -72,6 +72,10 @@ function geminiBodyStatus(err: GeminiApiError): string | undefined {
 function classifyGemini(err: GeminiApiError): ErrorKind {
 	const status = err.status;
 	const message = err.message;
+	// Also a 400 FAILED_PRECONDITION, but a region restriction, not a billing problem.
+	if (status === 400 && /location is not supported/i.test(message)) {
+		return ErrorKind.providerError;
+	}
 	if (
 		(status === 400 &&
 			(geminiBodyStatus(err) === "FAILED_PRECONDITION" ||
