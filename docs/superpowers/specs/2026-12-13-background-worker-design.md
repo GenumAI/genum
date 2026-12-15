@@ -11,7 +11,7 @@ The fix (v1.13.3) moved 76 drafts and 43 productive commits to replacements. Rev
 
 This design closes five gaps:
 
-1. **Core has no background process.** Periodic work runs outside it. Expired invites are deleted by an n8n cron flow calling `DELETE /auth/expired-invites`. That is an external dependency in the cloud, and it is simply absent on self-hosted and local instances.
+1. **Core has no background process.** Periodic work runs outside it. Expired invites are deleted by an external cron calling `DELETE /auth/expired-invites`. That is an external dependency in the cloud, and it is simply absent on self-hosted and local instances.
 2. **Nobody is told when runs start failing.**
 3. **Nobody is told before a model is shut down.** The operator is not reminded to act either.
 4. **Moving a prompt to a replacement model can silently change its behaviour,** and nobody sees what changed before it ships.
@@ -30,7 +30,7 @@ This design closes five gaps:
 
 ## Non-goals
 
-- **Sending email from core.** Core posts webhook events, as it already does for invites, feedback and account closure (`services/webhooks/webhooks.ts`). n8n delivers them. The webhook is also an integration point. SMTP in core may come later.
+- **Sending email from core.** Core posts webhook events, as it already does for invites, feedback and account closure (`services/webhooks/webhooks.ts`). An external webhook consumer delivers them. The webhook is also an integration point. SMTP in core may come later.
 - **Controlling provider budgets.** A vendor's billing is outside our control. We can only notice its errors.
 - **Automatic, date-driven migration.** See Approaches.
 - **Per-organization migration choice or staged proposals in the UI** (options D and E below). Possible later. Nothing here blocks them.
@@ -134,7 +134,7 @@ model WorkerJob {
 
 `expired-invites`, hourly, calls `db.organization.deleteExpiredInvites()`.
 
-`DELETE /auth/expired-invites` stays for one release, so the n8n flow keeps working through the upgrade. It is then removed, together with the flow. The release notes say so.
+`DELETE /auth/expired-invites` stays for one release, so the external cron keeps working through the upgrade. It is then removed, together with the cron. The release notes say so.
 
 ### 3. Recording failures so they can be routed
 
@@ -212,7 +212,7 @@ model AlertIncident {
 **Delivery:**
 - State is written only after the webhook succeeds. An unset `WEBHOOK_URL` counts as not delivered: `webhooks.send` returns silently today, and that must not read as "sent".
 - A failed webhook is retried on the next run, for up to 24 hours, then dropped and logged.
-- If the process dies between the post and the write, the event is sent again. Every event carries `alertId = "<incidentId>-<notifyCount>"`. **The n8n flow must drop a repeated `alertId`.** That is part of the n8n work, not optional.
+- If the process dies between the post and the write, the event is sent again. Every event carries `alertId = "<incidentId>-<notifyCount>"`. **The webhook consumer must drop a repeated `alertId`.** That is required, not optional.
 
 **Load.** `logs` is ordered by `(orgId, project_id, timestamp)`, so a cross-organization time window scans the current month's partition. The builder measures this on a production-sized table. If it is too slow, add a minmax skip index on `timestamp`, or a small `log_errors` table fed by a materialized view.
 
@@ -360,7 +360,7 @@ Independent pull requests:
 6. **Quota:** atomic charge, `grantedAmount`, notices.
 7. **Log retention:** section 7.
 
-**Outside this repository:** n8n flows that turn `orgAlert`, `quotaNotice` and `modelLifecycleNotice` into email and drop repeated ids.
+**Outside this repository:** webhook consumers that turn `orgAlert`, `quotaNotice` and `modelLifecycleNotice` into email and drop repeated ids.
 
 ## Follow-ups from the v1.13.3 move, not part of this design
 
@@ -372,7 +372,7 @@ Independent pull requests:
 
 ## Decided in discussion
 
-- Emails go out as webhooks, delivered by n8n.
+- Emails go out as webhooks, delivered by an external webhook consumer.
 - Prompts are moved by a human-shipped release (A). D and E are possible later.
 - Alerts are routed by key owner. Problems on Genum's key go to the operator once.
 - Quota notices at 80% and 100%, measured against `grantedAmount`. A Postgres trigger keeps that column in step with manual top-ups. It is backfilled as `GREATEST(5, balance)` for personal organizations and `balance` for shared ones, and the starting grant is a shared constant.

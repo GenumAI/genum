@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Core runs periodic jobs itself, each slot once across all replicas. It shuts down cleanly on SIGTERM, and webhook posts can no longer hang. The first job deletes expired invites hourly, the work the external n8n cron does today.
+**Goal:** Core runs periodic jobs itself, each slot once across all replicas. It shuts down cleanly on SIGTERM, and webhook posts can no longer hang. The first job deletes expired invites hourly, the work an external cron does today.
 
 **Architecture:**
 - `apps/core/src/worker/` holds the job registry, a `setTimeout`-chain runner and one file per job.
@@ -161,5 +161,5 @@ Runner rules (spec):
 - [ ] Push the branch, named `feat/background-scheduler`.
 - [ ] Open a ready-for-review PR (never draft, never merge) with the `creating-pull-requests` skill. The body must:
   - flag the new table under `## Migration`: Docker applies it on start; non-Docker deployments run `prisma migrate deploy`;
-  - say that `DELETE /auth/expired-invites` and the n8n flow stay for one release and are then removed;
+  - say that `DELETE /auth/expired-invites` and the external cron stay for one release and are then removed;
   - say that `WORKER_MODE=off` disables the jobs.
