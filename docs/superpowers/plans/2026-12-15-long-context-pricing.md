@@ -22,7 +22,7 @@
   - Anthropic Claude Haiku 5.5: over 100K input tokens, 5x everything (`anthropic.ts:161`). Re-check on Anthropic's pricing page.
   - Google Gemini 2.5 Pro: the tier above 200K tokens, from `https://ai.google.dev/gemini-api/docs/pricing`.
   - A rate the page does not state is not modelled. Leave the existing "not modelled" comment.
-- **"Input tokens" for the threshold is the full prompt:** uncached input plus cache read plus cache write. That is `tokens.in` in `calculateCost`'s `tokens` argument; confirm against `apps/core/src/ai/runner/cost.ts` (or wherever `calculateCost` lives). The tier applies to the **whole** request, not to the tokens above the threshold, as both OpenAI and Anthropic bill it.
+- **"Input tokens" for the threshold is the full prompt:** uncached input plus cache read plus cache write. That is `tokens.in` in `calculateCost`'s `tokens` argument; confirm against `calculateCost` and `TokenUsage` in `apps/core/src/ai/providers/index.ts:84`. The tier applies to the **whole** request, not to the tokens above the threshold, as both OpenAI and Anthropic bill it.
 - The model row's stored `promptPrice`/`completionPrice`, which the UI shows, stays the short-context price.
 - Tests via `pnpm turbo run test:run --filter=core`. Format with Biome. No dependency changes.
 
