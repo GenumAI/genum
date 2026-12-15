@@ -3,7 +3,7 @@ import { WorkerJobsRepository } from "./WorkerJobsRepository";
 import type { PrismaClient } from "@/prisma";
 
 function makeMockPrisma() {
-	return { $executeRaw: vi.fn() };
+	return { $executeRaw: vi.fn(), workerJob: { findMany: vi.fn() } };
 }
 
 /** Flatten a tagged-template call into its SQL text and its bound values. */
@@ -96,6 +96,17 @@ describe("WorkerJobsRepository", () => {
 			await repo.finish("job", "me", { status: "ok", ms: 1, error: "stale" });
 			const { values } = sqlOf(prisma.$executeRaw.mock.calls[0]);
 			expect(values).not.toContain("stale");
+		});
+	});
+
+	describe("listRuns", () => {
+		it("reads every job's name and last run", async () => {
+			const rows = [{ name: "job", lastRunAt: null }];
+			prisma.workerJob.findMany.mockResolvedValue(rows);
+			expect(await repo.listRuns()).toBe(rows);
+			expect(prisma.workerJob.findMany).toHaveBeenCalledWith({
+				select: { name: true, lastRunAt: true },
+			});
 		});
 	});
 });
