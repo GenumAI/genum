@@ -349,7 +349,6 @@ const LogDetailsDialogComponent: FC<LogDetailsDialogProps> = ({
 								<LogTrajectorySection
 									traceId={selectedLog.trace_id}
 									logInput={logDetail?.in}
-									contentExpiredText={contentExpired ? expiredText : undefined}
 								/>
 							)}
 							{isLoadingLogDetail && (

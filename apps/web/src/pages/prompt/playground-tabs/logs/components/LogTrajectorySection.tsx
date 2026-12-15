@@ -14,18 +14,9 @@ interface LogTrajectorySectionProps {
 	 * row holds the question only as history kept it.
 	 */
 	logInput?: string;
-	/**
-	 * Set when the run's content was deleted by the log retention setting: an empty
-	 * trajectory then says that, not that the run recorded nothing.
-	 */
-	contentExpiredText?: string;
 }
 
-export function LogTrajectorySection({
-	traceId,
-	logInput,
-	contentExpiredText,
-}: LogTrajectorySectionProps) {
+export function LogTrajectorySection({ traceId, logInput }: LogTrajectorySectionProps) {
 	const { data, isLoading, isError } = useQuery(trajectoryQuery(traceId));
 
 	// Every run opens a session now, so almost every log row has a trace and this
@@ -69,9 +60,7 @@ export function LogTrajectorySection({
 					</p>
 				)}
 				{data && data.steps.length === 0 && !isLoading && !isError && (
-					<p className="text-sm text-muted-foreground">
-						{contentExpiredText ?? "This run recorded no steps."}
-					</p>
+					<p className="text-sm text-muted-foreground">This run recorded no steps.</p>
 				)}
 				{data && data.steps.length > 0 && (
 					<div className="flex flex-col gap-4">
