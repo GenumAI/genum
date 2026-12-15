@@ -243,8 +243,6 @@ describe("PromptsRepository.commitVersionWithModel", () => {
 			{} as unknown as SystemRepository,
 			new LanguageModelsRepository(prisma as unknown as PrismaClient),
 		);
-		vi.spyOn(repo, "getPromptCommitCount").mockResolvedValue(4);
-
 		await repo.commitVersionWithModel(
 			10,
 			{
@@ -279,15 +277,20 @@ describe("PromptsRepository.movePromptOffModel", () => {
 	function setup(draftModel: number, commitModel: number) {
 		const order: string[] = [];
 		const tx = {
-			$executeRaw: vi.fn(async () => {
-				order.push("lock");
-			}),
+			$executeRaw: vi.fn<(sql: TemplateStringsArray, ...values: unknown[]) => Promise<void>>(
+				async () => {
+					order.push("lock");
+				},
+			),
 			prompt: {
-				findUnique: vi.fn(async () => ({ languageModelId: draftModel })),
-				update: vi.fn(async () => {
-					order.push("draft");
-					return {};
-				}),
+				updateMany: vi.fn(
+					async ({ where }: { where: { id: number; languageModelId: number } }) => {
+						// Postgres matches the row only while it is still on the source model.
+						if (where.languageModelId !== draftModel) return { count: 0 };
+						order.push("draft");
+						return { count: 1 };
+					},
+				),
 			},
 			branch: { findFirst: vi.fn(async () => ({ id: 3 })) },
 			promptVersion: {
@@ -327,6 +330,16 @@ describe("PromptsRepository.movePromptOffModel", () => {
 		const res = await repo.movePromptOffModel(10, 1, move);
 		expect(res).toEqual({ draft: true, commit: true });
 		expect(order).toEqual(["lock", "draft", "commit"]);
+		// A tagged template: its string parts first, then each interpolated value.
+		const [sql, ...values] = tx.$executeRaw.mock.calls[0];
+		expect(sql.join("?")).toBe(
+			"SELECT pg_advisory_xact_lock(hashtext('retired-model-move'), ?)",
+		);
+		expect(values).toEqual([10]);
+		expect(tx.prompt.updateMany).toHaveBeenCalledWith({
+			where: { id: 10, languageModelId: 1 },
+			data: { languageModelId: 2, languageModelConfig: { a: 1 } },
+		});
 		expect(tx.promptVersion.create).toHaveBeenCalledTimes(1);
 	});
 
@@ -335,7 +348,6 @@ describe("PromptsRepository.movePromptOffModel", () => {
 		const res = await repo.movePromptOffModel(10, 1, move);
 		expect(res).toEqual({ draft: false, commit: false });
 		expect(order).toEqual(["lock"]);
-		expect(tx.prompt.update).not.toHaveBeenCalled();
 		expect(tx.promptVersion.create).not.toHaveBeenCalled();
 	});
 });

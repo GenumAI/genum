@@ -620,20 +620,15 @@ export class PromptsRepository {
 			const result = { draft: false, commit: false };
 
 			if (move.draft) {
-				const prompt = await tx.prompt.findUnique({
-					where: { id: promptId },
-					select: { languageModelId: true },
+				// Conditional on the model it moves from: a draft already moved is not matched.
+				const { count } = await tx.prompt.updateMany({
+					where: { id: promptId, languageModelId: fromModelId },
+					data: {
+						languageModelId: move.draft.languageModelId,
+						languageModelConfig: move.draft.languageModelConfig,
+					},
 				});
-				if (prompt?.languageModelId === fromModelId) {
-					await tx.prompt.update({
-						where: { id: promptId },
-						data: {
-							languageModelId: move.draft.languageModelId,
-							languageModelConfig: move.draft.languageModelConfig,
-						},
-					});
-					result.draft = true;
-				}
+				result.draft = count === 1;
 			}
 
 			if (move.commit) {
