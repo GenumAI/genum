@@ -49,7 +49,8 @@ export function longContextPricing(
 	factor: { prompt: number; completion: number; cacheRead?: number; cacheWrite?: number },
 ): PriceModifier {
 	return ({ inputTokens }) => {
-		if (inputTokens <= above) {
+		// A provider that reports no usage must never be billed at the long-context tier.
+		if (!Number.isFinite(inputTokens) || inputTokens <= above) {
 			return base;
 		}
 

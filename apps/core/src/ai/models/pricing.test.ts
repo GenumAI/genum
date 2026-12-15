@@ -1,6 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { AiVendor } from "@/prisma";
-import { longContextPricing } from "./builder";
+import { longContextPricing, type PriceContext } from "./builder";
 import { getEffectivePrices, withCachePrices } from "./pricing";
 import { ALL_MODELS, isDeepSeekPeak } from "./vendors";
 
@@ -232,5 +232,70 @@ describe("price context", () => {
 			cacheRead: 0.022,
 			cacheWrite: 0.66,
 		});
+	});
+
+	it("bills a non-finite or missing token count at the base rate", () => {
+		const base = { prompt: 0.1, completion: 0.5, cacheRead: 0.01, cacheWrite: 0.125 };
+		const modifier = longContextPricing(base, 272_000, { prompt: 2, completion: 1.5 });
+		const at = new Date();
+
+		expect(modifier({ at, inputTokens: Number.NaN })).toEqual(base);
+		expect(modifier({ at, inputTokens: Number.POSITIVE_INFINITY })).toEqual(base);
+		expect(modifier({ at, inputTokens: undefined as unknown as number })).toEqual(base);
+		expect(modifier({ at } as unknown as PriceContext)).toEqual(base);
+	});
+
+	it("gpt-6-luna bills a 300K-token prompt at the long-context rate", () => {
+		const model = {
+			vendor: AiVendor.OPENAI,
+			name: "gpt-6-luna",
+			promptPrice: 0.1,
+			completionPrice: 0.5,
+		};
+
+		expect(getEffectivePrices(model, { at: new Date(), inputTokens: 300_000 })).toEqual({
+			prompt: 0.2,
+			completion: 0.75,
+			cacheRead: 0.02,
+			cacheWrite: 0.25,
+		});
+		expect(getEffectivePrices(model, { at: new Date(), inputTokens: 272_000 }).prompt).toBe(
+			0.1,
+		);
+	});
+
+	it("claude-haiku-5-5 bills a 150K-token prompt at 5x", () => {
+		const model = {
+			vendor: AiVendor.ANTHROPIC,
+			name: "claude-haiku-5-5",
+			promptPrice: 0.1,
+			completionPrice: 0.5,
+		};
+
+		expect(getEffectivePrices(model, { at: new Date(), inputTokens: 150_000 })).toEqual({
+			prompt: 0.5,
+			completion: 2.5,
+			cacheRead: 0.05,
+			cacheWrite: 0.625,
+		});
+		expect(getEffectivePrices(model, { at: new Date(), inputTokens: 100_000 }).prompt).toBe(
+			0.1,
+		);
+	});
+
+	it.each([
+		["gpt-6-astra", 10, 50],
+		["gpt-6.1-sol", 2, 10],
+	])("%s bills over 272K tokens at 2x input and 1.5x output", (name, prompt, completion) => {
+		const model = {
+			vendor: AiVendor.OPENAI,
+			name,
+			promptPrice: prompt,
+			completionPrice: completion,
+		};
+		const long = getEffectivePrices(model, { at: new Date(), inputTokens: 300_000 });
+
+		expect(long.prompt).toBe(prompt * 2);
+		expect(long.completion).toBe(completion * 1.5);
 	});
 });
