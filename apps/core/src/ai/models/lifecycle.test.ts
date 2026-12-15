@@ -10,6 +10,7 @@ vi.mock("@/ai/runner/system", () => ({
 
 import { DEFAULT_SYSTEM_PROMPTS_DATA } from "@/database/seed/system-prompts";
 import { getModelLifecycle, retiredModelMessage, withLifecycle } from "./lifecycle";
+import { model } from "./builder";
 import { ALL_MODELS } from "./vendors";
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -75,11 +76,26 @@ describe("model lifecycle", () => {
 	});
 });
 
+describe("lifecycle builder", () => {
+	it("records allowDowngrade only when an entry sets it", () => {
+		const plain = model("a", AiVendor.OPENAI).retired("2026-01-01", "b").build();
+		expect(plain.lifecycle).not.toHaveProperty("allowDowngrade");
+		const warned = model("a", AiVendor.OPENAI).deprecated("2026-01-01", "b").build();
+		expect(warned.lifecycle).not.toHaveProperty("allowDowngrade");
+		const allowed = model("a", AiVendor.OPENAI)
+			.retired("2026-01-01", "b", { allowDowngrade: true })
+			.build();
+		expect(allowed.lifecycle).toHaveProperty("allowDowngrade", true);
+	});
+});
+
 describe("registry lifecycle entries", () => {
 	const withdrawn = ALL_MODELS.filter((m) => m.lifecycle);
 
 	it.each(withdrawn.map((m) => [m.name, m] as const))("%s has a valid date", (_, m) => {
-		const lifecycle = m.lifecycle!;
+		const lifecycle = m.lifecycle;
+		expect(lifecycle).toBeDefined();
+		if (!lifecycle) return;
 		const date = lifecycle.status === "retired" ? lifecycle.retiredOn : lifecycle.retiresOn;
 		expect(date).toMatch(ISO_DATE);
 		expect(Number.isNaN(Date.parse(date))).toBe(false);
@@ -93,6 +109,21 @@ describe("registry lifecycle entries", () => {
 		);
 		expect(replacement).toBeDefined();
 		expect(replacement?.lifecycle?.status).not.toBe("retired");
+	});
+
+	it.each(
+		withdrawn
+			.filter((m) => m.lifecycle?.replacement && !m.lifecycle.allowDowngrade)
+			.map((m) => [m.name, m] as const),
+	)("%s does not replace it with a lower tier or a preview unless allowed", (_, m) => {
+		const replacement = ALL_MODELS.find(
+			(r) => r.name === m.lifecycle?.replacement && r.vendor === m.vendor,
+		);
+		expect(replacement).toBeDefined();
+		if (!replacement) return;
+		expect(replacement.promptPrice).toBeGreaterThanOrEqual(m.promptPrice / 3);
+		expect(replacement.completionPrice).toBeGreaterThanOrEqual(m.completionPrice / 3);
+		expect(replacement.name).not.toMatch(/preview/i);
 	});
 
 	// A system prompt on a withdrawn model breaks the Genum feature built on it the day the vendor
