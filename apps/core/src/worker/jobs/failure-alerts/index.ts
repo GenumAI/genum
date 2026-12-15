@@ -18,9 +18,21 @@ import { ErrorKind } from "@/services/logger/types";
 import { type AlertKind, type OrgAlertData, webhooks } from "@/services/webhooks/webhooks";
 import type { Job } from "../../types";
 import { alertIdFor, isExpired, pendingEvent, policyFor } from "./incidents";
-import { keyId, liveRecipients, type Observation, observe } from "./routing";
+import {
+	keyId,
+	liveRecipients,
+	mergeModelGone,
+	modelGoneObservations,
+	type Observation,
+	observe,
+} from "./routing";
 import { findLateJobs, workerObservation } from "./self-watch";
-import { type FailureGroup, queryFailureWindow } from "./window";
+import {
+	type FailureGroup,
+	type ModelGoneGroup,
+	queryFailureWindow,
+	queryModelGoneWindow,
+} from "./window";
 
 export const FAILURE_ALERTS = "failure-alerts";
 
@@ -29,6 +41,8 @@ export type FailureAlertsDeps = {
 	watched: () => Pick<Job, "name" | "everyMs" | "slotMs">[];
 	now?: () => Date;
 	queryWindow?: (now: Date, signal: AbortSignal) => Promise<FailureGroup[]>;
+	/** Per-model `provider_model_gone` over Genum and org keys, for the operator. */
+	queryModelGone?: (now: Date, signal: AbortSignal) => Promise<ModelGoneGroup[]>;
 	deliver?: (data: OrgAlertData, opts: { signal: AbortSignal }) => Promise<boolean>;
 	/** Seam for the quota-notice PR: true while the org's 100 % notice is < 7 days old. */
 	fullQuotaNoticeActive?: (orgId: number, now: Date) => Promise<boolean>;
@@ -45,6 +59,7 @@ const keyOf = (i: AlertIncident): IncidentKey => ({
 export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 	const now = deps.now ?? (() => new Date());
 	const queryWindow = deps.queryWindow ?? queryFailureWindow;
+	const queryModelGone = deps.queryModelGone ?? queryModelGoneWindow;
 	const deliver = deps.deliver ?? ((data, opts) => webhooks.orgAlert(data, opts));
 	const fullQuotaNoticeActive = deps.fullQuotaNoticeActive ?? (async () => false);
 	const log = deps.log ?? ((line: string) => console.log(line));
@@ -72,15 +87,22 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 			// rethrown afterwards, so the run records it and no other incident is resolved on
 			// the strength of a window nobody read.
 			let groups: FailureGroup[] = [];
+			let gone: ModelGoneGroup[] = [];
 			let windowError: { error: unknown } | null = null;
 			try {
 				groups = await queryWindow(at, signal);
+				gone = await queryModelGone(at, signal);
 			} catch (error) {
 				if (signal.aborted) throw error;
 				windowError = { error };
 				log(`[worker] failure-alerts window query failed, watching the worker only`);
 			}
-			const observations = windowError ? [] : observe(groups, systemOrgId);
+			// A model the vendor removed while the registry still runs it is one operator
+			// incident per vendor, folded into the Genum provider_model_gone key: its
+			// reminders, resolve and the suppression of the org incidents come with it.
+			const observations = windowError
+				? []
+				: mergeModelGone(observe(groups, systemOrgId), modelGoneObservations(gone));
 			observations.push(worker);
 
 			const open = new Map<string, AlertIncident>();

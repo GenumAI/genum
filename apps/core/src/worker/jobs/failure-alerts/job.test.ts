@@ -33,7 +33,7 @@ import type { IncidentKey } from "@/database/repositories/AlertIncidentsReposito
 import type { OrgAlertData } from "@/services/webhooks/webhooks";
 import { jobs } from "../index";
 import { createFailureAlertsJob, type FailureAlertsDeps } from "./index";
-import type { FailureGroup } from "./window";
+import type { FailureGroup, ModelGoneGroup } from "./window";
 
 const NOW = new Date("2026-12-15T10:10:00.000Z");
 const MIN = 60_000;
@@ -93,6 +93,7 @@ function makeJob(groups: FailureGroup[], over: Partial<FailureAlertsDeps> = {}) 
 		],
 		now: () => NOW,
 		queryWindow: vi.fn().mockResolvedValue(groups),
+		queryModelGone: vi.fn().mockResolvedValue([]),
 		deliver,
 		log,
 		...over,
@@ -453,6 +454,64 @@ describe("failure-alerts job", () => {
 		await run(makeJob([group({ errors: 4 })]));
 
 		expect(delivered()).toMatchObject({ alertId: "11-1", event: "opened", errorCount: 4 });
+	});
+
+	describe("a model the vendor removed early", () => {
+		const gone = (over: Partial<ModelGoneGroup> = {}): ModelGoneGroup => ({
+			vendor: "OPENAI",
+			model: "gpt-6.1-terra", // current in the registry
+			errors: 4,
+			successes: 0,
+			orgIds: [4, 5],
+			promptIds: [3],
+			lastErrorAt: ago(MIN),
+			...over,
+		});
+
+		it("opens one operator incident for a model the vendor removed early", async () => {
+			mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+			// The same outage seen through the genum key (too few to qualify alone) and an org key.
+			const groups = [
+				group({ keyOwner: "genum", kind: "provider_model_gone", errors: 1 }),
+				group({ orgId: 4, kind: "provider_model_gone", errors: 3 }),
+			];
+			const queryModelGone = vi.fn().mockResolvedValue([gone()]);
+			await run(makeJob(groups, { queryModelGone }));
+
+			expect(incidents.open).toHaveBeenCalledTimes(1);
+			expect(incidents.open).toHaveBeenCalledWith(
+				{ scope: "genum", organizationId: null, vendor: "OPENAI", kind: "provider_model_gone" },
+				NOW,
+				ago(MIN),
+				4,
+			);
+			expect(deliver).toHaveBeenCalledTimes(1);
+			expect(delivered()).toMatchObject({
+				scope: "genum",
+				kind: "provider_model_gone",
+				recipients: ["ops@genum.ai"],
+				errorCount: 4,
+			});
+			expect(delivered().sample).toContain("gpt-6.1-terra (current): 4 errors in 2 organizations");
+		});
+
+		it("passes the signal to the model-gone query", async () => {
+			const queryModelGone = vi.fn().mockResolvedValue([]);
+			await run(makeJob([], { queryModelGone }));
+			expect(queryModelGone).toHaveBeenCalledWith(NOW, signal);
+		});
+
+		it("watches the worker only when the model-gone query fails", async () => {
+			const boom = new Error("clickhouse down");
+			const queryModelGone = vi.fn().mockRejectedValue(boom);
+			await expect(run(makeJob([group()], { queryModelGone }))).rejects.toBe(boom);
+			expect(incidents.open).not.toHaveBeenCalledWith(
+				expect.objectContaining({ scope: "org" }),
+				expect.anything(),
+				expect.anything(),
+				expect.anything(),
+			);
+		});
 	});
 
 	describe("when the ClickHouse window query fails", () => {

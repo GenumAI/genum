@@ -2,11 +2,14 @@
  * Who can fix a failure, and whether there is enough of it to say so. Pure.
  */
 
+import { getModelLifecycle } from "@/ai/models/lifecycle";
+import { findRegistryModel } from "@/ai/models/pricing";
 import type { IncidentKey } from "@/database/repositories/AlertIncidentsRepository";
 import { isTombstoneEmail } from "@/erasure/tombstone";
+import { AiVendor } from "@/prisma";
 import { ErrorKind, KeyOwner, SourceType } from "@/services/logger/types";
-import { PROMPTS_MAX } from "./limits";
-import type { FailureGroup } from "./window";
+import { PROMPTS_MAX, SAMPLE_MAX_CHARS } from "./limits";
+import type { FailureGroup, ModelGoneGroup } from "./window";
 
 /**
  * Failures of Genum's own key that only the operator can fix. `no_provider_key` belongs
@@ -101,4 +104,94 @@ export function observe(groups: FailureGroup[], systemOrgId: number | null): Obs
 /** Drop closed accounts (their address is a tombstone nobody reads) and duplicates, in order. */
 export function liveRecipients(emails: string[]): string[] {
 	return [...new Set(emails.filter((e) => !isTombstoneEmail(e)))];
+}
+
+export type RegistryStatus = "current" | "deprecated" | "retired" | "unknown";
+
+/** What the registry says of a model a log row names. Unknown: a custom provider's, or none. */
+export function registryStatus(
+	vendor: string,
+	model: string,
+): { status: RegistryStatus; retiresOn?: string } {
+	if (!(Object.values(AiVendor) as string[]).includes(vendor)) return { status: "unknown" };
+	const named = { vendor: vendor as AiVendor, name: model };
+	if (!findRegistryModel(named.vendor, named.name)) return { status: "unknown" };
+	const lifecycle = getModelLifecycle(named);
+	if (!lifecycle) return { status: "current" };
+	if (lifecycle.status === "retired") return { status: "retired" };
+	return { status: "deprecated", retiresOn: lifecycle.retiresOn };
+}
+
+/**
+ * One Genum `provider_model_gone` observation per vendor, from models the registry still runs
+ * (current or deprecated). A retired model is excluded: its runs are refused before the
+ * vendor is called, so a vendor 404 on it means nothing new. Each model is judged on its own
+ * (a model still succeeding elsewhere is not gone); the observation qualifies if any does.
+ */
+export function modelGoneObservations(groups: ModelGoneGroup[]): Observation[] {
+	const byVendor = new Map<string, { o: Observation; lines: string[] }>();
+	for (const g of groups) {
+		const { status, retiresOn } = registryStatus(g.vendor, g.model);
+		if (status !== "current" && status !== "deprecated") continue;
+		let v = byVendor.get(g.vendor);
+		if (!v) {
+			v = {
+				o: {
+					key: {
+						scope: "genum",
+						organizationId: null,
+						vendor: g.vendor,
+						kind: ErrorKind.providerModelGone,
+					},
+					errors: 0,
+					successes: 0,
+					promptIds: [],
+					sample: "",
+					lastErrorAt: null,
+					qualifies: false,
+				},
+				lines: [],
+			};
+			byVendor.set(g.vendor, v);
+		}
+		const { o } = v;
+		o.errors += g.errors;
+		o.successes += g.successes;
+		if (qualifies(g.errors, g.successes)) o.qualifies = true;
+		for (const p of g.promptIds) {
+			if (o.promptIds.length >= PROMPTS_MAX) break;
+			if (!o.promptIds.includes(p)) o.promptIds.push(p);
+		}
+		if (!o.lastErrorAt || g.lastErrorAt > o.lastErrorAt) o.lastErrorAt = g.lastErrorAt;
+		v.lines.push(
+			`${g.model} (${status}${retiresOn ? `, retires ${retiresOn}` : ""}): ` +
+				`${g.errors} errors in ${g.orgIds.length} organizations. ` +
+				"Ship .retired(...) with a replacement.",
+		);
+	}
+	return [...byVendor.values()].map(({ o, lines }) => ({
+		...o,
+		sample: Array.from(lines.join("; ")).slice(0, SAMPLE_MAX_CHARS).join(""),
+	}));
+}
+
+/**
+ * Fold the model-gone observations into the window's. One that qualifies replaces the
+ * window's Genum-key observation of the same key (it already counts those rows, and more);
+ * one that does not is added only where the window had nothing, so it cannot hide a Genum
+ * key that qualifies on its own.
+ */
+export function mergeModelGone(observations: Observation[], extra: Observation[]): Observation[] {
+	const out = [...observations];
+	for (const e of extra) {
+		const id = keyId(e.key);
+		const at = out.findIndex((o) => keyId(o.key) === id);
+		if (e.qualifies) {
+			if (at >= 0) out[at] = e;
+			else out.push(e);
+		} else if (at < 0) {
+			out.push(e);
+		}
+	}
+	return out;
 }

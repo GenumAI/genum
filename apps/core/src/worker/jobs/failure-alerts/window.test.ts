@@ -6,7 +6,13 @@ vi.mock("@/services/logger/client", () => ({
 }));
 
 import { clickhouseClient } from "@/services/logger/client";
-import { failureWindowSql, queryFailureWindow, toFailureGroup } from "./window";
+import {
+	failureWindowSql,
+	modelGoneWindowSql,
+	queryFailureWindow,
+	queryModelGoneWindow,
+	toFailureGroup,
+} from "./window";
 
 const sql = failureWindowSql("logs");
 
@@ -101,5 +107,76 @@ describe("queryFailureWindow", () => {
 			clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
 		});
 		expect(args.abort_signal).toBe(signal);
+	});
+});
+
+describe("modelGoneWindowSql", () => {
+	const goneSql = modelGoneWindowSql("logs");
+	const gone = "log_lvl = 'ERROR' AND error_kind = 'provider_model_gone'";
+
+	it("gates model-gone counts on level and kind", () => {
+		// Old rows read error_kind 'other', so they never match; successes gate on level alone.
+		expect(goneSql).toContain(`countIf(${gone}) AS errors`);
+		expect(goneSql).toContain("countIf(log_lvl != 'ERROR') AS successes");
+		expect(goneSql).toContain(`groupUniqArrayIf(10)(orgId, ${gone}) AS org_ids`);
+		expect(goneSql).toContain(
+			`groupUniqArrayIf(10)(prompt_id, ${gone} AND prompt_id != 0) AS prompt_ids`,
+		);
+		expect(goneSql).toContain(`maxIf(timestamp, ${gone}) AS last_error_at`);
+		expect(goneSql).toMatch(/GROUP BY vendor, model\s*\) WHERE errors > 0/);
+	});
+
+	it("never selects prompt input or output", () => {
+		expect(goneSql).not.toMatch(/\bin\b|\bout\b|\binput\b|\boutput\b|description/);
+		expect(goneSql).not.toMatch(/SELECT \*\s+FROM\s+logs/);
+	});
+
+	it("excludes otlp and custom keys", () => {
+		expect(goneSql).toContain("source != 'otlp'");
+		expect(goneSql).toContain("key_owner IN ('genum', 'org')");
+		expect(goneSql).toContain("timestamp >= {from: DateTime64(3)}");
+		expect(goneSql).toContain("timestamp <= {to: DateTime64(3)}");
+		expect(goneSql).toContain("FROM logs");
+	});
+});
+
+describe("queryModelGoneWindow", () => {
+	it("maps quoted counts and passes the window and the signal", async () => {
+		const query = vi.mocked(clickhouseClient.query);
+		query.mockResolvedValue({
+			json: async () => [
+				{
+					vendor: "OPENAI",
+					model: "gpt-4o",
+					errors: "3",
+					successes: "0",
+					org_ids: ["4", "5"],
+					prompt_ids: Array.from({ length: 12 }, (_, i) => String(i + 1)),
+					last_error_at: "2026-12-15 10:04:59.123",
+				},
+			],
+		} as never);
+		const { signal } = new AbortController();
+		const groups = await queryModelGoneWindow(new Date("2026-12-15T10:10:00.000Z"), signal);
+
+		expect(groups).toEqual([
+			{
+				vendor: "OPENAI",
+				model: "gpt-4o",
+				errors: 3,
+				successes: 0,
+				orgIds: [4, 5],
+				promptIds: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+				lastErrorAt: new Date("2026-12-15T10:04:59.123Z"),
+			},
+		]);
+		const args = query.mock.calls.at(-1)?.[0];
+		expect(args).toMatchObject({
+			query: modelGoneWindowSql("logs"),
+			format: "JSONEachRow",
+			query_params: { from: "2026-12-15 10:00:00.000", to: "2026-12-15 10:10:00.000" },
+			clickhouse_settings: { output_format_json_quote_64bit_integers: 1 },
+		});
+		expect(args?.abort_signal).toBe(signal);
 	});
 });
