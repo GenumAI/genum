@@ -350,3 +350,32 @@ describe("PromptsRepository.movePromptOffModel", () => {
 		expect(tx.promptVersion.create).not.toHaveBeenCalled();
 	});
 });
+
+describe("PromptsRepository.getPromptsByIds", () => {
+	const make = () => {
+		const prisma = { prompt: { findMany: vi.fn().mockResolvedValue([]) } };
+		const repo = new PromptsRepository(
+			prisma as unknown as PrismaClient,
+			{} as unknown as SystemRepository,
+			{} as unknown as LanguageModelsRepository,
+		);
+		return { prisma, repo };
+	};
+
+	it("makes no query for no ids", async () => {
+		const { prisma, repo } = make();
+		expect(await repo.getPromptsByIds([])).toEqual([]);
+		expect(prisma.prompt.findMany).not.toHaveBeenCalled();
+	});
+
+	it("reads only id, name and projectId", async () => {
+		const { prisma, repo } = make();
+		const rows = [{ id: 3, name: "a", projectId: 1 }];
+		prisma.prompt.findMany.mockResolvedValue(rows);
+		expect(await repo.getPromptsByIds([3, 9])).toBe(rows);
+		expect(prisma.prompt.findMany).toHaveBeenCalledWith({
+			where: { id: { in: [3, 9] } },
+			select: { id: true, name: true, projectId: true },
+		});
+	});
+});

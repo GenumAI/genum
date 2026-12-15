@@ -748,4 +748,15 @@ export class PromptsRepository {
 		});
 		return last?.id ?? 0;
 	}
+
+	/** Name and project of each prompt, for an alert to point at. No query for no ids. */
+	public async getPromptsByIds(
+		ids: number[],
+	): Promise<{ id: number; name: string; projectId: number }[]> {
+		if (ids.length === 0) return [];
+		return this.prisma.prompt.findMany({
+			where: { id: { in: ids } },
+			select: { id: true, name: true, projectId: true },
+		});
+	}
 }
