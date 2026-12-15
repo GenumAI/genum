@@ -15,6 +15,7 @@ import { PromptChatsRepository } from "./repositories/PromptChatsRepository";
 import { WorkerJobsRepository } from "./repositories/WorkerJobsRepository";
 import { AlertIncidentsRepository } from "./repositories/AlertIncidentsRepository";
 import { ModelNoticesRepository } from "./repositories/ModelNoticesRepository";
+import { LogRetentionRepository } from "./repositories/LogRetentionRepository";
 
 /**
  * centralized access to database repositories
@@ -45,6 +46,7 @@ class Database {
 	public readonly workerJobs: WorkerJobsRepository;
 	public readonly alertIncidents: AlertIncidentsRepository;
 	public readonly modelNotices: ModelNoticesRepository;
+	public readonly logRetention: LogRetentionRepository;
 
 	constructor() {
 		// all repositories use the same PrismaClient (singleton)
@@ -65,6 +67,7 @@ class Database {
 		this.workerJobs = new WorkerJobsRepository(prisma);
 		this.alertIncidents = new AlertIncidentsRepository(prisma);
 		this.modelNotices = new ModelNoticesRepository(prisma);
+		this.logRetention = new LogRetentionRepository(prisma);
 	}
 }
 

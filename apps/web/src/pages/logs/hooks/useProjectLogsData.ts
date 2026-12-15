@@ -55,6 +55,7 @@ export function useProjectLogsData({ page, pageSize, logsFilter }: UseProjectLog
 	return {
 		logs: logsQuery.data?.logs ?? [],
 		total: logsQuery.data?.total ?? 0,
+		retention: logsQuery.data?.retention ?? null,
 		isFetchingLogs: logsQuery.isFetching,
 		isInitialLoadingLogs,
 		logsError: logsQuery.error,

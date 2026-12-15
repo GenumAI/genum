@@ -182,6 +182,7 @@ Single `.env` at repo root. Key variables:
 | `AUTH0_*` | cloud only | — | Auth0 config for cloud mode |
 | `WORKER_MODE` | no | `inline` | `inline` runs the background jobs (`src/worker/`) inside core; `off` disables them |
 | `OPS_ALERT_EMAIL` | no | — | Recipient of operator failure alerts (Genum key, system org, late worker job); unset = logged only |
+| `LOG_CONTENT_RETENTION_DAYS` | no | — (forever) | Days of log input/output/tool text kept (7–3650). **Lowering it deletes text permanently; unsetting restores nothing.** Applied daily by the `log-retention` job |
 
 Full schema with validation: `apps/core/src/env.ts`.
 

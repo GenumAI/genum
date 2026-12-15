@@ -18,15 +18,23 @@ vi.mock("@/database/db", () => ({
 		organization: {
 			getMemberByUserId: vi.fn(),
 		},
+		prompts: {
+			getPromptNames: vi.fn(),
+		},
+		logRetention: {
+			list: vi.fn(),
+		},
 	},
 }));
 
 vi.mock("../services/logger/logger", () => ({
 	getSessionSpans: vi.fn(),
+	getProjectLogs: vi.fn(),
+	getLogDetail: vi.fn(),
 }));
 
 import { db } from "@/database/db";
-import { getSessionSpans } from "../services/logger/logger";
+import { getLogDetail, getProjectLogs, getSessionSpans } from "../services/logger/logger";
 import { ProjectController } from "./project.controller";
 
 const CALLER_ORG = 1;
@@ -179,5 +187,75 @@ describe("ProjectController.getTraceSpans", () => {
 			controller.getTraceSpans(makeReq({ params: { traceId: "" } }), res),
 		).rejects.toThrow();
 		expect(getSessionSpans).not.toHaveBeenCalled();
+	});
+});
+
+describe("ProjectController logs: content retention", () => {
+	const DAY = 86_400_000;
+	const old = new Date(Date.now() - 40 * DAY);
+	const recent = new Date(Date.now() - 2 * DAY);
+	let controller: ProjectController;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		controller = new ProjectController();
+		vi.mocked(db.prompts.getPromptNames).mockResolvedValue([] as never);
+		vi.mocked(db.logRetention.list).mockResolvedValue([
+			{ id: 1, days: 30, effectiveAt: new Date(Date.now() - 100 * DAY) },
+		]);
+	});
+
+	it("marks each list row by age and reports the retention", async () => {
+		vi.mocked(getProjectLogs).mockResolvedValue({
+			logs: [
+				{ log_id: "1", prompt_id: 3, timestamp: old },
+				{ log_id: "2", prompt_id: 3, timestamp: recent },
+			],
+			total: 2,
+			page: 1,
+			pageSize: 10,
+		} as never);
+		const { res, captured } = makeRes();
+
+		await controller.getProjectLogs(makeReq({ query: {} }), res);
+
+		const body = captured.body as {
+			logs: { log_id: string; content_expired: boolean }[];
+			retention: { days: number | null } | null;
+		};
+		expect(body.logs.map((l) => [l.log_id, l.content_expired])).toEqual([
+			["1", true],
+			["2", false],
+		]);
+		expect(body.retention?.days).toBe(30);
+	});
+
+	it("marks the detail from the timestamp it was asked for", async () => {
+		vi.mocked(getLogDetail).mockResolvedValue({ log_id: "1", in: "", out: "" });
+		const { res, captured } = makeRes();
+
+		await controller.getProjectLogDetail(
+			makeReq({ query: { logId: "1", timestamp: old.toISOString() } }),
+			res,
+		);
+
+		expect(captured.body).toEqual({ log_id: "1", in: "", out: "", content_expired: true });
+	});
+
+	it("reports no retention when none was ever set", async () => {
+		vi.mocked(db.logRetention.list).mockResolvedValue([]);
+		vi.mocked(getProjectLogs).mockResolvedValue({
+			logs: [{ log_id: "1", prompt_id: 3, timestamp: old }],
+			total: 1,
+			page: 1,
+			pageSize: 10,
+		} as never);
+		const { res, captured } = makeRes();
+
+		await controller.getProjectLogs(makeReq({ query: {} }), res);
+
+		const body = captured.body as { logs: { content_expired: boolean }[]; retention: unknown };
+		expect(body.retention).toBeNull();
+		expect(body.logs[0].content_expired).toBe(false);
 	});
 });

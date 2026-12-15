@@ -2,6 +2,7 @@ import { db } from "@/database/db";
 import type { Job } from "../types";
 import { expiredInvites } from "./expired-invites";
 import { createFailureAlertsJob, type FailureAlertsDeps } from "./failure-alerts";
+import { logRetention } from "./log-retention";
 import { createModelLifecycleJob } from "./model-lifecycle";
 
 /**
@@ -18,6 +19,7 @@ export function buildJobs(failureAlerts: Partial<Omit<FailureAlertsDeps, "watche
 			...failureAlerts,
 		}),
 		createModelLifecycleJob(),
+		logRetention,
 	];
 	return list;
 }

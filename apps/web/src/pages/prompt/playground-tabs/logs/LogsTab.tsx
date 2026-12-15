@@ -13,6 +13,7 @@ import {
 	SelectValue,
 } from "@/components/ui/select";
 import { LogsFilter } from "@/pages/logs/components/LogsFilter";
+import { LogRetentionNotice } from "@/pages/logs/components/LogRetentionNotice";
 import { LogDetailsDialog } from "@/pages/prompt/playground-tabs/logs/components/LogDetailsDialog";
 import { LogsTableSkeleton } from "@/pages/prompt/playground-tabs/playground/utils/playgroundSkeletons";
 import { LogsTable } from "./components/LogsTable";
@@ -38,7 +39,7 @@ export default function LogsTab() {
 	const [isInputExpanded, setIsInputExpanded] = useState(false);
 	const [isOutputExpanded, setIsOutputExpanded] = useState(false);
 
-	const { logs, total, isInitialLoadingLogs, isLogsError } = useLogsData({
+	const { logs, total, retention, isInitialLoadingLogs, isLogsError } = useLogsData({
 		promptId,
 		page,
 		pageSize,
@@ -93,6 +94,10 @@ export default function LogsTab() {
 					queryInput={queryInput}
 					onQueryChange={handleQueryChange}
 				/>
+			</div>
+
+			<div className="pb-4 empty:hidden">
+				<LogRetentionNotice retention={retention} />
 			</div>
 
 			<div className="w-full min-w-0 overflow-x-auto">
@@ -181,6 +186,7 @@ export default function LogsTab() {
 				setIsOutputExpanded={setIsOutputExpanded}
 				handleAddTestcaseFromLog={handleAddTestcaseFromLog}
 				creatingTestcase={creatingTestcase}
+				retention={retention}
 				promptNames={[]}
 				isSinglePromptPage={true}
 			/>

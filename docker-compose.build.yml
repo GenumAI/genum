@@ -33,6 +33,9 @@ services:
       - AUTH0_AUDIENCE=${AUTH0_AUDIENCE:-}
       - AUTH0_USERID_CLAIM=${AUTH0_USERID_CLAIM:-}
       - AUTH0_ACTION_APIKEY=${AUTH0_ACTION_APIKEY:-}
+      - WORKER_MODE=${WORKER_MODE:-}
+      - OPS_ALERT_EMAIL=${OPS_ALERT_EMAIL:-}
+      - LOG_CONTENT_RETENTION_DAYS=${LOG_CONTENT_RETENTION_DAYS:-}
     networks:
       - genum-network
     depends_on:

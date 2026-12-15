@@ -13,6 +13,7 @@ import {
 } from "@/services/validate";
 import { PromptService } from "@/services/prompt.service";
 import { checkPromptAccess } from "@/services/access/AccessService";
+import { getLogRetention } from "@/services/log-retention/state";
 import {
 	deriveTurnTraceId,
 	type LogDocument,
@@ -255,20 +256,30 @@ export class PromptsController {
 
 		const query = PromptLogsQuerySchema.parse(req.query);
 
-		const result = await getPromptLogs(
-			metadata.orgID,
-			metadata.projID,
-			promptId,
-			query.page,
-			query.pageSize,
-			query.fromDate,
-			query.toDate,
-			query.source,
-			query.logLevel,
-			query.query,
-		);
+		const [result, retention] = await Promise.all([
+			getPromptLogs(
+				metadata.orgID,
+				metadata.projID,
+				promptId,
+				query.page,
+				query.pageSize,
+				query.fromDate,
+				query.toDate,
+				query.source,
+				query.logLevel,
+				query.query,
+			),
+			getLogRetention(),
+		]);
 
-		res.status(200).json(result);
+		res.status(200).json({
+			...result,
+			logs: result.logs.map((log) => ({
+				...log,
+				content_expired: retention.isExpired(log.timestamp),
+			})),
+			retention: retention.view,
+		});
 	}
 
 	/**
@@ -284,19 +295,22 @@ export class PromptsController {
 
 		const { logId, timestamp } = LogDetailQuerySchema.parse(req.query);
 
-		const detail = await getLogDetail({
-			orgId: metadata.orgID,
-			projectId: metadata.projID,
-			promptId,
-			logId,
-			timestamp,
-		});
+		const [detail, retention] = await Promise.all([
+			getLogDetail({
+				orgId: metadata.orgID,
+				projectId: metadata.projID,
+				promptId,
+				logId,
+				timestamp,
+			}),
+			getLogRetention(),
+		]);
 
 		if (!detail) {
 			return res.status(404).json({ error: "Log not found" });
 		}
 
-		res.status(200).json(detail);
+		res.status(200).json({ ...detail, content_expired: retention.isExpired(timestamp) });
 	}
 }
 

@@ -1,0 +1,9 @@
+/// One row per change of LOG_CONTENT_RETENTION_DAYS, written by the log-retention worker job
+/// after ClickHouse holds the new column TTLs. Append-only: a row is never updated or deleted,
+/// because an earlier, shorter period keeps its rows marked "content expired" after the value
+/// grows again. `days` null records "retention removed" (keep forever). No relations.
+model LogRetentionEpoch {
+    id          Int      @id @default(autoincrement())
+    days        Int?
+    effectiveAt DateTime @default(now())
+}

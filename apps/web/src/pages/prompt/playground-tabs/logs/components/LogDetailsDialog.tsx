@@ -11,7 +11,8 @@ import AIPreview from "@/pages/prompt/playground-tabs/playground/components/inpu
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from "@/components/ui/tooltip";
 import { useToast } from "@/hooks/useToast";
 import { logCostSplit, logTokenSplit } from "@/lib/usageDisplay";
-import type { Log, LogDetail, PromptName } from "@/types/logs";
+import type { Log, LogDetail, LogRetention, PromptName } from "@/types/logs";
+import { CONTENT_EXPIRED_TOOLTIP, contentExpiredText } from "@/pages/logs/utils/logRetention";
 import { getPromptName, isPromptDeleted } from "../utils/promptNames";
 import { LogTrajectorySection } from "./LogTrajectorySection";
 import {
@@ -47,6 +48,22 @@ interface LogDetailsDialogProps {
 	creatingTestcase: boolean;
 	promptNames: PromptName[];
 	isSinglePromptPage?: boolean;
+	/** The list response's retention, for the "deleted after N days" text. */
+	retention?: LogRetention | null;
+}
+
+/** Stands in for an editor whose content the log retention setting deleted. */
+function ExpiredContent({ label, text }: { label: string; text: string }) {
+	return (
+		<div>
+			<p className="mb-1 font-medium text-xs leading-none tracking-normal text-muted-foreground">
+				{label}
+			</p>
+			<div className="w-full rounded border border-dashed bg-muted/40 p-4 text-sm text-muted-foreground">
+				{text}
+			</div>
+		</div>
+	);
 }
 
 const LogDetailsDialogComponent: FC<LogDetailsDialogProps> = ({
@@ -63,6 +80,7 @@ const LogDetailsDialogComponent: FC<LogDetailsDialogProps> = ({
 	creatingTestcase,
 	promptNames,
 	isSinglePromptPage = false,
+	retention = null,
 }) => {
 	const [isInputPreviewMode, setIsInputPreviewMode] = useState(false);
 	const { toast } = useToast();
@@ -80,6 +98,13 @@ const LogDetailsDialogComponent: FC<LogDetailsDialogProps> = ({
 		() => getPromptName(selectedLog?.prompt_id, promptNames),
 		[selectedLog?.prompt_id, promptNames],
 	);
+
+	// Expiry is a property of the run's age (see `Log.content_expired`); an editor is replaced
+	// only when its text is actually gone, since TTL takes effect at merge time.
+	const contentExpired = Boolean(logDetail?.content_expired);
+	const expiredText = contentExpiredText(retention);
+	const inputExpired = contentExpired && !logDetail?.in;
+	const outputExpired = contentExpired && !logDetail?.out;
 
 	const isPromptDeletedForCurrentLog = useMemo(() => {
 		return isSinglePromptPage ? false : isPromptDeleted(selectedLog?.prompt_id, promptNames);
@@ -403,6 +428,7 @@ const LogDetailsDialogComponent: FC<LogDetailsDialogProps> = ({
 									</div>
 								</div>
 							)}
+							{inputExpired && <ExpiredContent label="Input" text={expiredText} />}
 							{logDetail?.out && (
 								<div>
 									<div className="mb-1 flex items-center justify-between">
@@ -442,20 +468,38 @@ const LogDetailsDialogComponent: FC<LogDetailsDialogProps> = ({
 									</div>
 								</div>
 							)}
+							{outputExpired && <ExpiredContent label="Output" text={expiredText} />}
 							<div className="flex justify-end mt-4">
-								<Button
-									onClick={handleAddTestcaseFromLog}
-									// A testcase IS the log's input and output, so it cannot be created before
-									// the payload has arrived.
-									disabled={
-										creatingTestcase ||
-										isPromptDeletedForCurrentLog ||
-										!logDetail
-									}
-									className="text-[14px] h-[36px]"
-								>
-									{creatingTestcase ? "Adding..." : "Add testcase"}
-								</Button>
+								<TooltipProvider>
+									<Tooltip>
+										<TooltipTrigger asChild>
+											{/* A disabled button fires no pointer events, so the span carries the tooltip. */}
+											<span tabIndex={inputExpired ? 0 : -1}>
+												<Button
+													onClick={handleAddTestcaseFromLog}
+													// A testcase IS the log's input and output, so it cannot be created
+													// before the payload has arrived, nor after retention deleted it.
+													disabled={
+														creatingTestcase ||
+														isPromptDeletedForCurrentLog ||
+														!logDetail ||
+														inputExpired
+													}
+													className="text-[14px] h-[36px]"
+												>
+													{creatingTestcase
+														? "Adding..."
+														: "Add testcase"}
+												</Button>
+											</span>
+										</TooltipTrigger>
+										{inputExpired && (
+											<TooltipContent>
+												<p>{CONTENT_EXPIRED_TOOLTIP}</p>
+											</TooltipContent>
+										)}
+									</Tooltip>
+								</TooltipProvider>
 							</div>
 						</div>
 					</div>

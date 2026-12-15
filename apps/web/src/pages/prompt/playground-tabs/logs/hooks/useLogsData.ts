@@ -63,6 +63,7 @@ export function useLogsData({
 	return {
 		logs,
 		total,
+		retention: logsQuery.data?.retention ?? null,
 		logsData: logsQuery.data,
 		isFetchingLogs: logsQuery.isFetching,
 		isInitialLoadingLogs,
