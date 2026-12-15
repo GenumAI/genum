@@ -6,7 +6,14 @@ vi.mock("@/services/logger/client", () => ({
 
 import { CLICKHOUSE_TABLES } from "@/services/logger/client";
 import { CONTENT_COLUMNS } from "./columns";
-import { buildAlterSql, type ColumnTtl, isShrink, parseTtlDays, planTable } from "./plan";
+import {
+	buildAlterSql,
+	type ColumnTtl,
+	isShrink,
+	parseTtlDays,
+	planTable,
+	verifyApplied,
+} from "./plan";
 
 const LOGS = CLICKHOUSE_TABLES.LOGS;
 const ours = (days: number) => `timestamp + toIntervalDay(${days})`;
@@ -124,5 +131,55 @@ describe("buildAlterSql", () => {
 	it("refuses a type it would not inline safely", () => {
 		const cols = logsColumns(() => "").map((c) => (c.name === "in" ? { ...c, type: "String; DROP" } : c));
 		expect(() => buildAlterSql("lr", planTable(LOGS, cols, 30), 30)).toThrow(/type/);
+	});
+
+	it("refuses a column with a DEFAULT", () => {
+		const cols = logsColumns(() => "").map((c) =>
+			c.name === "out" ? { ...c, defaultType: "DEFAULT", defaultExpression: "'x'" } : c,
+		);
+		expect(() => buildAlterSql("lr", planTable(LOGS, cols, 30), 30)).toThrow(
+			"log-retention: refusing logs.out: it has DEFAULT 'x', which MODIFY COLUMN does not restate",
+		);
+	});
+
+	it("refuses a column with a CODEC", () => {
+		const cols = logsColumns(() => "").map((c) =>
+			c.name === "in" ? { ...c, codec: "ZSTD(1)" } : c,
+		);
+		expect(() => buildAlterSql("lr", planTable(LOGS, cols, 30), 30)).toThrow(/CODEC ZSTD\(1\)/);
+	});
+
+	it("accepts empty DEFAULT and CODEC fields as DESCRIBE prints them", () => {
+		const cols = logsColumns(() => "").map((c) => ({
+			...c,
+			defaultType: "",
+			defaultExpression: "",
+			codec: "",
+		}));
+		expect(buildAlterSql("lr", planTable(LOGS, cols, 30), 30)).toContain("MODIFY COLUMN `in`");
+	});
+
+	it("does not refuse a DEFAULT on a column it only removes the TTL from", () => {
+		const cols = logsColumns((n) => (n === "in" ? ours(30) : "")).map((c) =>
+			c.name === "in" ? { ...c, codec: "ZSTD(1)" } : c,
+		);
+		expect(buildAlterSql("lr", planTable(LOGS, cols, null), null)).toBe(
+			"ALTER TABLE `lr`.`logs` MODIFY COLUMN `in` REMOVE TTL",
+		);
+	});
+});
+
+describe("verifyApplied", () => {
+	it("passes when every set column reads back as desired", () => {
+		const plan = planTable(LOGS, logsColumns(() => ""), 30);
+		expect(() => verifyApplied(plan, logsColumns(() => ours(30)), 30)).not.toThrow();
+	});
+
+	it("throws on an unrecognized or different read-back", () => {
+		const plan = planTable(LOGS, logsColumns(() => ""), 30);
+		expect(() =>
+			verifyApplied(plan, logsColumns((n) => (n === "out" ? "timestamp + 30" : ours(30))), 30),
+		).toThrow('log-retention: logs.out reads back TTL "timestamp + 30" after the ALTER, expected days=30');
+		expect(() => verifyApplied(plan, logsColumns(() => ours(31)), 30)).toThrow(/logs\.in/);
 	});
 });

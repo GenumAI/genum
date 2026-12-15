@@ -9,6 +9,8 @@
  *   the parser reads `TTL` as the type name. The type must be restated
  *   (`MODIFY COLUMN `in` String TTL ...`), so it is taken verbatim from DESCRIBE. Restating
  *   the column's own type queues no type-conversion mutation and keeps its DEFAULT and COMMENT.
+ *   The job still refuses a content column with a DEFAULT or CODEC (see columns.ts) rather
+ *   than depend on how each version treats what the statement does not restate.
  * - A TTL on `timestamp DateTime64(3)` is accepted as is; no toDateTime() is needed.
  * - Expired String reads `''`, Nullable(String) `NULL`, Map(LowCardinality(String), String)
  *   `{}`. The MATERIALIZE TTL mutation wipes them without an OPTIMIZE ... FINAL.
@@ -57,8 +59,18 @@ export const clickhouseRetention: RetentionClickhouse = {
 			name: string;
 			type: string;
 			ttl_expression?: string;
+			default_type?: string;
+			default_expression?: string;
+			codec_expression?: string;
 		}[];
-		return rows.map((r) => ({ name: r.name, type: r.type, ttl: r.ttl_expression ?? "" }));
+		return rows.map((r) => ({
+			name: r.name,
+			type: r.type,
+			ttl: r.ttl_expression ?? "",
+			defaultType: r.default_type ?? "",
+			defaultExpression: r.default_expression ?? "",
+			codec: r.codec_expression ?? "",
+		}));
 	},
 
 	async alter(sql, signal) {
@@ -69,10 +81,10 @@ export const clickhouseRetention: RetentionClickhouse = {
 		const newer =
 			newerThanDays === null
 				? ""
-				: " AND timestamp >= now() - toIntervalDay({newer: UInt16})";
+				: " AND timestamp >= now() - toIntervalDay({newer: UInt32})";
 		const result = await clickhouseClient.query({
 			query: `SELECT count() AS n FROM ${qualified(table)}
-	WHERE timestamp < now() - toIntervalDay({older: UInt16})${newer}`,
+	WHERE timestamp < now() - toIntervalDay({older: UInt32})${newer}`,
 			query_params: {
 				older: olderThanDays,
 				...(newerThanDays === null ? {} : { newer: newerThanDays }),

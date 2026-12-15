@@ -7,6 +7,10 @@
  * ALTER queues a MATERIALIZE TTL over the whole table: the second and every later run on an
  * unchanged value must send nothing. The epoch is written after both tables' ALTERs, so a
  * run that fails or is aborted writes none, and tomorrow's run repeats only what is left.
+ *
+ * Unset removes TTLs only if this job ever set one (an epoch with days recorded). Before
+ * that, any TTL on a content column is an operator's own, and an upgrade with retention
+ * never enabled must not strip it: the run warns and changes nothing.
  */
 
 import { db } from "@/database/db";
@@ -15,7 +19,7 @@ import { env } from "@/env";
 import { CLICKHOUSE_TABLES, clickhouseDatabase } from "@/services/logger/client";
 import type { Job } from "../../types";
 import { clickhouseRetention, type RetentionClickhouse } from "./clickhouse";
-import { buildAlterSql, isShrink, planTable } from "./plan";
+import { buildAlterSql, isShrink, planTable, verifyApplied } from "./plan";
 
 export const LOG_RETENTION = "log-retention";
 
@@ -23,7 +27,7 @@ export type LogRetentionDeps = {
 	/** Days of content to keep, or null for forever. */
 	desired: () => number | null;
 	ch: RetentionClickhouse;
-	epochs: Pick<LogRetentionRepository, "latest" | "append">;
+	epochs: Pick<LogRetentionRepository, "latest" | "append" | "list">;
 	/** The ClickHouse database the ALTERs qualify their table with. */
 	db: string;
 	log?: (line: string) => void;
@@ -45,9 +49,17 @@ export function createLogRetentionJob(deps: LogRetentionDeps): Job {
 		timeoutMs: 300_000,
 		async run({ signal }) {
 			const desired = deps.desired();
+			// Only a job that once set a TTL may remove one.
+			const mayRemove =
+				desired !== null || (await deps.epochs.list()).some((e) => e.days !== null);
+			const untouched: string[] = [];
 
 			for (const table of TABLES) {
 				const plan = planTable(table, await deps.ch.readColumns(table, signal), desired);
+				if (!mayRemove) {
+					untouched.push(...plan.remove.map((name) => `${table}.${name}`));
+					continue;
+				}
 
 				for (const name of plan.foreign) {
 					warn(
@@ -56,8 +68,10 @@ export function createLogRetentionJob(deps: LogRetentionDeps): Job {
 				}
 				if (desired !== null && plan.set.length > 0 && isShrink(plan.oldDays, desired)) {
 					const rows = await deps.ch.countBetween(table, plan.oldDays, desired, signal);
+					// From forever some columns may already expire sooner: the count is an upper bound.
+					const count = plan.oldDays === null ? `up to ${rows}` : String(rows);
 					warn(
-						`[worker] log-retention SHRINK table=${table} old=${show(plan.oldDays)} new=${desired} rows=${rows}: their content is deleted permanently`,
+						`[worker] log-retention SHRINK table=${table} old=${show(plan.oldDays)} new=${desired} rows=${count}: their content is deleted permanently`,
 					);
 				}
 				if (plan.remove.length > 0) {
@@ -67,7 +81,16 @@ export function createLogRetentionJob(deps: LogRetentionDeps): Job {
 				}
 
 				const sql = buildAlterSql(deps.db, plan, desired);
-				if (sql !== null) await deps.ch.alter(sql, signal);
+				if (sql !== null) {
+					await deps.ch.alter(sql, signal);
+					verifyApplied(plan, await deps.ch.readColumns(table, signal), desired);
+				}
+			}
+
+			if (untouched.length > 0) {
+				warn(
+					`[worker] log-retention foreign TTL on ${untouched.join(",")}: left as is, LOG_CONTENT_RETENTION_DAYS is unset and this job never set a TTL`,
+				);
 			}
 
 			const recorded = (await deps.epochs.latest())?.days ?? null;
@@ -86,6 +109,7 @@ export const logRetention: Job = createLogRetentionJob({
 	ch: clickhouseRetention,
 	epochs: {
 		latest: () => db.logRetention.latest(),
+		list: () => db.logRetention.list(),
 		append: (days) => db.logRetention.append(days),
 	},
 	// Read at run time: importing the job registry must not touch the ClickHouse config.

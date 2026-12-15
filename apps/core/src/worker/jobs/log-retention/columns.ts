@@ -8,6 +8,10 @@
  * them. `logs.placeholders` holds the values a run was given, so it goes.
  *
  * Both tables have `timestamp DateTime64(3)`, the column every TTL is computed from.
+ *
+ * None of these columns has a DEFAULT or a CODEC, and a future migration must keep it so or
+ * extend the job: its MODIFY COLUMN restates only the type, so it refuses (fails the run)
+ * on a content column that carries either rather than risk dropping it.
  */
 
 import { CLICKHOUSE_TABLES } from "@/services/logger/client";

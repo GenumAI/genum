@@ -38,19 +38,29 @@ function fakeClickhouse(initialTtl: string) {
 		readColumns: vi.fn<RetentionClickhouse["readColumns"]>(async (table) =>
 			tables[table].map((c) => ({ ...c })),
 		),
-		alter: vi.fn<RetentionClickhouse["alter"]>(async () => {}),
+		// Applies the statement the way 25.10 reads it back, so the post-ALTER check sees it.
+		alter: vi.fn<RetentionClickhouse["alter"]>(async (sql) => {
+			const table = /^ALTER TABLE `[^`]+`\.`([^`]+)`/.exec(sql)?.[1] ?? "";
+			for (const m of sql.matchAll(/MODIFY COLUMN `([^`]+)` (?:.*? TTL timestamp \+ INTERVAL (\d+) DAY|REMOVE TTL)/g)) {
+				const col = tables[table].find((c) => c.name === m[1]);
+				if (col) col.ttl = m[2] ? ours(Number(m[2])) : "";
+			}
+		}),
 		countBetween: vi.fn<RetentionClickhouse["countBetween"]>(async () => 1234),
 	} satisfies RetentionClickhouse;
 	return { ch, tables, setAll };
 }
 
 function fakeEpochs(latestDays: number | null | "none") {
-	let latest = latestDays === "none" ? null : { id: 1, days: latestDays, effectiveAt: new Date() };
+	const history: { id: number; days: number | null; effectiveAt: Date }[] =
+		latestDays === "none" ? [] : [{ id: 1, days: latestDays, effectiveAt: new Date() }];
 	return {
-		latest: vi.fn(async () => latest),
+		latest: vi.fn(async () => history.at(-1) ?? null),
+		list: vi.fn(async () => [...history]),
 		append: vi.fn(async (days: number | null) => {
-			latest = { id: 2, days, effectiveAt: new Date() };
-			return latest;
+			const epoch = { id: history.length + 1, days, effectiveAt: new Date() };
+			history.push(epoch);
+			return epoch;
 		}),
 	};
 }
@@ -114,7 +124,7 @@ describe("log-retention job", () => {
 		expect(t.ch.alter.mock.calls[0][0]).toContain("ALTER TABLE `lr`.`logs`");
 		expect(t.ch.alter.mock.calls[1][0]).toContain("ALTER TABLE `lr`.`trace_spans`");
 		expect(t.ch.countBetween).toHaveBeenCalledWith(LOGS, null, 30, t.signal);
-		expect(warnings(t.warn).some((w) => w.includes("old=forever new=30 rows=1234"))).toBe(true);
+		expect(warnings(t.warn).some((w) => w.includes("old=forever new=30 rows=up to 1234"))).toBe(true);
 		expect(t.epochs.append).toHaveBeenCalledTimes(1);
 		expect(t.epochs.append).toHaveBeenCalledWith(30);
 	});
@@ -161,6 +171,53 @@ describe("log-retention job", () => {
 		expect(t.log).toHaveBeenLastCalledWith("[worker] log-retention epoch days=forever");
 	});
 
+	it("unset with no enable in its history leaves a foreign TTL alone and warns once", async () => {
+		const foreign = "toDateTime(timestamp) + toIntervalMonth(1)";
+		const t = setup({ desired: null, ttl: foreign, latest: "none" });
+		await t.run();
+		expect(t.ch.alter).not.toHaveBeenCalled();
+		expect(t.epochs.append).not.toHaveBeenCalled();
+		const w = warnings(t.warn);
+		expect(w).toHaveLength(1);
+		expect(w[0]).toContain("left as is");
+		expect(w[0]).toContain("logs.in");
+		expect(w[0]).toContain("trace_spans.tool_error");
+	});
+
+	it("unset after only forever epochs still removes nothing", async () => {
+		const t = setup({ desired: null, ttl: ours(30), latest: null });
+		await t.run();
+		expect(t.ch.alter).not.toHaveBeenCalled();
+		expect(warnings(t.warn)).toHaveLength(1);
+	});
+
+	it("unset after an earlier enable removes the TTLs even when forever is the latest epoch", async () => {
+		const t = setup({ desired: 30, ttl: "", latest: "none" });
+		await t.run();
+		t.setDesired(null);
+		t.ch.alter.mockClear();
+		await t.run();
+		expect(t.ch.alter).toHaveBeenCalledTimes(2);
+		expect(t.ch.alter.mock.calls[0][0]).toContain("REMOVE TTL");
+		expect(t.epochs.append).toHaveBeenLastCalledWith(null);
+	});
+
+	it("fails the run when the TTL does not read back as the days it set", async () => {
+		const t = setup({ desired: 30, ttl: "", latest: "none" });
+		t.ch.alter.mockImplementation(async () => {
+			t.setAll("timestamp + toIntervalDay(30) + 0");
+		});
+		await expect(t.run()).rejects.toThrow(/logs\.in reads back TTL .* expected days=30/);
+		expect(t.ch.alter).toHaveBeenCalledTimes(1);
+		expect(t.epochs.append).not.toHaveBeenCalled();
+	});
+
+	it("says up to N rows only when the old value is forever", async () => {
+		const t = setup({ desired: 30, ttl: ours(90), latest: 90 });
+		await t.run();
+		expect(warnings(t.warn).some((w) => w.includes("up to"))).toBe(false);
+	});
+
 	it("warns about a TTL it did not write and overwrites it", async () => {
 		const t = setup({ desired: 30, ttl: "toDateTime(timestamp) + toIntervalMonth(1)", latest: 30 });
 		await t.run();
@@ -185,14 +242,17 @@ describe("log-retention job", () => {
 			...t.ch.alter.mock.calls.map((c) => c[1]),
 			...t.ch.countBetween.mock.calls.map((c) => c[3]),
 		];
-		expect(calls.length).toBe(6);
+		// Two reads before and two after the ALTERs, two ALTERs, two counts.
+		expect(calls.length).toBe(8);
 		for (const s of calls) expect(s).toBe(t.signal);
 	});
 
 	it("does not write the epoch when an ALTER rejects", async () => {
 		const t = setup({ desired: 30, ttl: "", latest: "none" });
-		t.ch.alter.mockImplementation(async (sql: string) => {
+		const apply = t.ch.alter.getMockImplementation();
+		t.ch.alter.mockImplementation(async (sql: string, signal: AbortSignal) => {
 			if (sql.includes("trace_spans")) throw new Error("aborted");
+			await apply?.(sql, signal);
 		});
 		await expect(t.run()).rejects.toThrow("aborted");
 		expect(t.epochs.append).not.toHaveBeenCalled();
