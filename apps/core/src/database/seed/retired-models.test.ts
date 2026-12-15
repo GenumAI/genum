@@ -66,11 +66,23 @@ function makeDb(prompts: Row[], commits: Record<number, Commit | null>) {
 }
 
 type Move = {
-	draft?: { languageModelId: number; languageModelConfig: Record<string, unknown> };
+	draft?: {
+		languageModelId: number;
+		languageModelConfig: Record<string, unknown>;
+		changes: string[];
+	};
 	commit?: {
 		model: { languageModelId: number; languageModelConfig: Record<string, unknown> };
 		message: string;
 		authorId: number;
+		changes: string[];
+	};
+	record: {
+		organizationId: number;
+		vendor: string;
+		fromModel: string;
+		toModel: string;
+		retiredOn: string;
 	};
 };
 const moveCalls = (db: ReturnType<typeof makeDb>) =>
@@ -115,6 +127,26 @@ describe("migrateRetiredModelPrompts", () => {
 			}),
 			message: "Move to gpt-6.1-terra: gpt-5-mini was shut down on 2026-12-11",
 			authorId: 7,
+			changes: [
+				"reasoning_effort: minimal → low",
+				"response_format: — → text",
+				"tools: — → []",
+				"verbosity: high → (dropped)",
+			],
+		});
+		// What the organization notice will announce: the formatChange lines, per target.
+		expect(move.draft?.changes).toEqual([
+			"reasoning_effort: minimal → low",
+			"response_format: — → text",
+			"tools: — → []",
+			"verbosity: high → (dropped)",
+		]);
+		expect(move.record).toEqual({
+			organizationId: 1,
+			vendor: AiVendor.OPENAI,
+			fromModel: "gpt-5-mini",
+			toModel: "gpt-6.1-terra",
+			retiredOn: "2026-12-11",
 		});
 	});
 

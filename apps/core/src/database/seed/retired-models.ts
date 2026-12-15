@@ -130,10 +130,13 @@ export async function migrateRetiredModelPrompts(
 				moved.commit ||= !!commitOnFrom;
 				continue;
 			}
+			const retired = draft ?? commitOnFrom;
+			if (!retired) continue;
 			const result = await database.prompts.movePromptOffModel(prompt.id, from, {
 				draft: draft && {
 					languageModelId: draft.target.id,
 					languageModelConfig: draft.config,
+					changes: draft.changes.map(formatChange),
 				},
 				commit: commitOnFrom && {
 					model: {
@@ -142,6 +145,15 @@ export async function migrateRetiredModelPrompts(
 					},
 					message: `Move to ${commitOnFrom.target.name}: ${commitOnFrom.retired.name} was shut down on ${commitOnFrom.retiredOn}`,
 					authorId: systemUserId,
+					changes: commitOnFrom.changes.map(formatChange),
+				},
+				// What the organization's model-lifecycle notice announces.
+				record: {
+					organizationId: orgId,
+					vendor: retired.retired.vendor,
+					fromModel: retired.retired.name,
+					toModel: retired.target.name,
+					retiredOn: retired.retiredOn,
 				},
 			});
 			moved.draft ||= result.draft && !!draft;
