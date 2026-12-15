@@ -3,7 +3,7 @@ import { z } from "zod";
 
 type RuntimeEnv = Record<string, string | undefined>;
 
-const EnvSchema = z.object({
+export const EnvSchema = z.object({
 	// Instance
 	NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 	CORE_PORT: z.coerce.number().int().positive(),
@@ -34,6 +34,9 @@ const EnvSchema = z.object({
 	CLICKHOUSE_DB: z.string(),
 	CLICKHOUSE_USER: z.string(),
 	CLICKHOUSE_PASSWORD: z.string().optional(),
+	// Days of run CONTENT (input/output/tool text) kept in ClickHouse. Unset = forever.
+	// Lowering it deletes text permanently. Applied by the log-retention job.
+	LOG_CONTENT_RETENTION_DAYS: z.coerce.number().int().min(7).max(3650).optional(),
 	// Frontend
 	FRONTEND_URL: z.url(),
 	// Admin User
