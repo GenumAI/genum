@@ -15,6 +15,7 @@ model Organization {
     invitations    OrganizationInvitation[]
     apiKeys        OrganizationApiKey[]
     disabledModels OrganizationDisabledModel[]
+    alertIncidents AlertIncident[]
 }
 
 model OrganizationQuota {

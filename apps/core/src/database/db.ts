@@ -13,6 +13,7 @@ import { LanguageModelsRepository } from "./repositories/LanguageModelsRepositor
 import { ProviderKeysRepository } from "./repositories/ProviderKeysRepository";
 import { PromptChatsRepository } from "./repositories/PromptChatsRepository";
 import { WorkerJobsRepository } from "./repositories/WorkerJobsRepository";
+import { AlertIncidentsRepository } from "./repositories/AlertIncidentsRepository";
 
 /**
  * centralized access to database repositories
@@ -41,6 +42,7 @@ class Database {
 	public readonly providerKeys: ProviderKeysRepository;
 	public readonly promptChats: PromptChatsRepository;
 	public readonly workerJobs: WorkerJobsRepository;
+	public readonly alertIncidents: AlertIncidentsRepository;
 
 	constructor() {
 		// all repositories use the same PrismaClient (singleton)
@@ -59,6 +61,7 @@ class Database {
 		this.providerKeys = new ProviderKeysRepository(prisma);
 		this.promptChats = new PromptChatsRepository(prisma);
 		this.workerJobs = new WorkerJobsRepository(prisma);
+		this.alertIncidents = new AlertIncidentsRepository(prisma);
 	}
 }
 

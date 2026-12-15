@@ -1,0 +1,20 @@
+/// One failure incident per (scope, organizationId, vendor, kind) while it is open, written by the
+/// failure-alerts worker job. Relates to Organization and never to User: account closure
+/// tombstones users and a User relation would have to be classified for erasure.
+model AlertIncident {
+    id             Int           @id @default(autoincrement())
+    scope          String // "org" | "genum" | "system"
+    organizationId Int? // null for genum/system
+    vendor         String
+    kind           String
+    status         String // open | resolved
+    firstSeenAt    DateTime
+    lastErrorAt    DateTime
+    errorCount     Int
+    lastNotifiedAt DateTime?
+    notifyCount    Int           @default(0)
+    resolvedAt     DateTime?
+    organization   Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+    @@index([scope, organizationId, vendor, kind, status])
+}
