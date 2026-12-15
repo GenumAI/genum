@@ -194,12 +194,37 @@ function hasRecord(org: OrgDraft, record: NoticeKey): boolean {
 function changedOf(moves: PendingMove[]): string[] {
 	const draft = moves.find((m) => m.target === "draft");
 	const commit = moves.find((m) => m.target === "commit");
-	if (!draft || !commit) return (draft ?? commit)?.changes ?? [];
-	if (sameLines(draft.changes, commit.changes)) return draft.changes;
+	if (!draft || !commit) return ((draft ?? commit)?.changes ?? []).map(noticeLine);
+	const draftLines = draft.changes.map(noticeLine);
+	const commitLines = commit.changes.map(noticeLine);
+	if (sameLines(draftLines, commitLines)) return draftLines;
 	return [
-		...draft.changes.map((c) => `draft: ${c}`),
-		...commit.changes.map((c) => `productive commit: ${c}`),
+		...draftLines.map((c) => `draft: ${c}`),
+		...commitLines.map((c) => `productive commit: ${c}`),
 	];
+}
+
+const ARROW = " → ";
+
+/**
+ * One stored change line (`formatChange`: `<key>: <from> → <to>`) as an organization reads
+ * it. A setting whose value is an object or array (a JSON schema, a tool list) is stored as
+ * JSON cut at 80 characters, a fragment nobody can act on, so the notice says only
+ * `<key>: (changed)` or `<key>: (dropped)`. Scalar lines are kept as they are; the seed's
+ * own log keeps the full form.
+ */
+export function noticeLine(line: string): string {
+	const colon = line.indexOf(": ");
+	if (colon < 0) return line;
+	const key = line.slice(0, colon);
+	const rest = line.slice(colon + 2);
+	const arrow = rest.indexOf(ARROW);
+	if (arrow < 0) return line;
+	const from = rest.slice(0, arrow);
+	const to = rest.slice(arrow + ARROW.length);
+	const structured = (v: string) => v.startsWith("{") || v.startsWith("[");
+	if (!structured(from) && !structured(to)) return line;
+	return rest.endsWith(`${ARROW}(dropped)`) ? `${key}: (dropped)` : `${key}: (changed)`;
 }
 
 function sameLines(a: string[], b: string[]): boolean {

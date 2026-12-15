@@ -206,6 +206,41 @@ describe("buildOrgNotices", () => {
 		expect(notices[0].moveIds).toEqual([1, 2]);
 	});
 
+	it("names an object or array setting instead of quoting its JSON", () => {
+		const out = build({
+			moves: [
+				move({
+					id: 1,
+					target: "draft",
+					changes: [
+						'response_format: {"type":"json_schema","json_schema":{"name":"x","sch → text',
+						'tools: [{"type":"function","function":{"name":"lookup"}}] → (dropped)',
+						"tools_extra: — → []",
+						"temperature: 0.2 → (dropped)",
+						"reasoning_effort: — → high",
+					],
+				}),
+			],
+		});
+		expect(out[0].models[0].prompts[0].changed).toEqual([
+			"response_format: (changed)",
+			"tools: (dropped)",
+			"tools_extra: (changed)",
+			"temperature: 0.2 → (dropped)",
+			"reasoning_effort: — → high",
+		]);
+	});
+
+	it("compares two targets on what the notice shows", () => {
+		const out = build({
+			moves: [
+				move({ id: 1, target: "draft", changes: ['tools: — → [{"a":1}]'] }),
+				move({ id: 2, target: "commit", changes: ['tools: — → [{"b":2}]'] }),
+			],
+		});
+		expect(out[0].models[0].prompts[0].changed).toEqual(["tools: (changed)"]);
+	});
+
 	it("gives equal changes of two targets once, and keeps unchanged as []", () => {
 		const same = build({
 			moves: [
