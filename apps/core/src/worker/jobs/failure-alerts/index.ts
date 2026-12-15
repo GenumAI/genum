@@ -167,12 +167,18 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 				const resolve = event === "resolved";
 
 				if (isExpired(pending.dueAt, at)) {
-					await db.alertIncidents.recordNotified(
-						incident.id,
-						incident.notifyCount,
-						at,
-						resolve,
-					);
+					if (event === "opened") {
+						// Nobody heard it opened, so nobody may later hear it resolved: close it
+						// silently. A failure that is still going opens a fresh incident.
+						await db.alertIncidents.close(incident.id, at);
+					} else {
+						await db.alertIncidents.recordNotified(
+							incident.id,
+							incident.notifyCount,
+							at,
+							resolve,
+						);
+					}
 					dropped++;
 					log(
 						`[worker] failure-alerts dropped alertId=${alertId} event=${event} undelivered for 24h`,
@@ -229,7 +235,10 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 					kind: incident.kind as AlertKind,
 					firstSeenAt: incident.firstSeenAt.toISOString(),
 					lastErrorAt: incident.lastErrorAt.toISOString(),
-					errorCount: o?.errors ?? 0,
+					// A retried event reports this run's window. If the key no longer qualifies (a
+					// retry, or resolved) the stored count of the last qualifying window stands in;
+					// prompts and sample then come from this run and may be empty.
+					errorCount: o?.qualifies ? o.errors : incident.errorCount,
 					successCount: o?.successes ?? 0,
 					prompts: o?.promptIds.length
 						? await db.prompts.getPromptsByIds(o.promptIds)

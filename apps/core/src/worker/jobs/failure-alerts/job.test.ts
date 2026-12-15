@@ -211,15 +211,27 @@ describe("failure-alerts job", () => {
 		expect(delivered(1).event).toBe("opened");
 	});
 
-	it("drops after 24 h", async () => {
+	it("drops an opened event after 24 h and closes the incident silently", async () => {
 		incidents.listOpen.mockResolvedValue([incidentRow({ firstSeenAt: ago(24 * HOUR + 1) })]);
 		await run(makeJob([group()]));
 
 		expect(deliver).not.toHaveBeenCalled();
-		expect(incidents.recordNotified).toHaveBeenCalledWith(11, 0, NOW, false);
+		expect(incidents.close).toHaveBeenCalledWith(11, NOW);
+		expect(incidents.recordNotified).not.toHaveBeenCalled();
 		expect(logged()).toContain(
 			"[worker] failure-alerts dropped alertId=11-1 event=opened undelivered for 24h",
 		);
+	});
+
+	it("records a dropped reminder without closing the incident", async () => {
+		incidents.listOpen.mockResolvedValue([
+			incidentRow({ notifyCount: 1, firstSeenAt: ago(50 * HOUR), lastNotifiedAt: ago(49 * HOUR) }),
+		]);
+		await run(makeJob([group()]));
+
+		expect(deliver).not.toHaveBeenCalled();
+		expect(incidents.close).not.toHaveBeenCalled();
+		expect(incidents.recordNotified).toHaveBeenCalledWith(11, 1, NOW, false);
 	});
 
 	it("stops posting after the first failure in a run", async () => {
@@ -317,7 +329,7 @@ describe("failure-alerts job", () => {
 		expect(delivered()).toMatchObject({
 			alertId: "11-2",
 			event: "resolved",
-			errorCount: 0,
+			errorCount: 6,
 			successCount: 0,
 			prompts: [],
 			sample: "",
@@ -425,6 +437,22 @@ describe("failure-alerts job", () => {
 			expect(incidents.extend).not.toHaveBeenCalled();
 			expect(delivered()).toMatchObject({ alertId: "11-2", event: "resolved" });
 		});
+	});
+
+	it("reports the stored errorCount when a retried key no longer qualifies", async () => {
+		incidents.listOpen.mockResolvedValue([
+			incidentRow({ errorCount: 8, lastErrorAt: ago(10 * MIN) }),
+		]);
+		await run(makeJob([group({ errors: 1, successes: 20 })]));
+
+		expect(delivered()).toMatchObject({ alertId: "11-1", event: "opened", errorCount: 8 });
+	});
+
+	it("reports this run's errorCount when the retried key still qualifies", async () => {
+		incidents.listOpen.mockResolvedValue([incidentRow({ errorCount: 8 })]);
+		await run(makeJob([group({ errors: 4 })]));
+
+		expect(delivered()).toMatchObject({ alertId: "11-1", event: "opened", errorCount: 4 });
 	});
 
 });

@@ -45,7 +45,8 @@ export function pendingEvent(
 
 	if (quiet) {
 		// Nobody was told it opened (decision 5), or this kind is never announced as over:
-		// a "resolved" would be news about something the reader never heard of.
+		// a "resolved" would be news about something the reader never heard of. An opened
+		// event dropped after 24 h never reaches here: the job closes that incident on drop.
 		if (i.notifyCount === 0 || !policy.announceResolve) return { event: "close" };
 		return { event: "resolved", dueAt: new Date(i.lastErrorAt.getTime() + QUIET_MS) };
 	}
