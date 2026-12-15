@@ -14,14 +14,15 @@ const model = (id: number, name: string, apiKeyId: number | null = null) => ({
 });
 
 const MODELS = [
-	model(1, "gpt-5-mini"), // retired -> gpt-6-luna
-	model(2, "gpt-6-luna"),
-	model(3, "gpt-5"), // retired -> gpt-6.1-sol
-	model(4, "gpt-6.1-sol"),
+	model(1, "gpt-5-mini"), // retired -> gpt-6.1-terra
+	model(2, "gpt-6.1-terra"),
+	model(3, "gpt-5"), // retired -> gpt-6.2-sol
+	model(4, "gpt-6.2-sol"),
 	model(5, "gpt-5.1"), // deprecated, still runs
 	model(6, "gpt-5-mini", 99), // a custom provider's model that only shares the name
-	model(7, "gpt-4.1-nano"), // retired -> gpt-6-luna
-	model(8, "gpt-5-pro"), // retired -> gpt-6.1-sol
+	model(7, "gpt-4.1-nano"), // retired -> gpt-5.6-luna
+	model(8, "gpt-5-pro"), // retired -> gpt-6.2-sol
+	model(9, "gpt-5.6-luna"),
 ];
 
 type Row = {
@@ -91,7 +92,7 @@ describe("migrateRetiredModelPrompts", () => {
 		vi.spyOn(console, "warn").mockImplementation(() => {});
 	});
 
-	it("moves a mini prompt's draft and productive commit to GPT-6 Luna", async () => {
+	it("moves a mini prompt's draft and productive commit to GPT-6.1 Terra", async () => {
 		const config = { reasoning_effort: "minimal", verbosity: "high" };
 		const db = makeDb([{ id: 10, languageModelId: 1, languageModelConfig: config }], {
 			10: commit(1, config),
@@ -104,7 +105,7 @@ describe("migrateRetiredModelPrompts", () => {
 		expect(id).toBe(10);
 		expect(from).toBe(1);
 		expect(move.draft).toMatchObject({ languageModelId: 2 });
-		// GPT-6 Luna takes no verbosity, and no successor has "minimal".
+		// GPT-6.1 Terra takes no verbosity, and no successor has "minimal".
 		expect(move.draft?.languageModelConfig).toMatchObject({ reasoning_effort: "low" });
 		expect(move.draft?.languageModelConfig).not.toHaveProperty("verbosity");
 		expect(move.commit).toEqual({
@@ -112,12 +113,12 @@ describe("migrateRetiredModelPrompts", () => {
 				languageModelId: 2,
 				languageModelConfig: expect.objectContaining({ reasoning_effort: "low" }),
 			}),
-			message: "Move to gpt-6-luna: gpt-5-mini was shut down on 2026-12-11",
+			message: "Move to gpt-6.1-terra: gpt-5-mini was shut down on 2026-12-11",
 			authorId: 7,
 		});
 	});
 
-	it("moves a flagship to GPT-6.1 Sol", async () => {
+	it("moves a flagship to GPT-6.2 Sol", async () => {
 		const db = makeDb([{ id: 11, languageModelId: 3, languageModelConfig: {} }], {
 			11: commit(3),
 		});
@@ -128,7 +129,7 @@ describe("migrateRetiredModelPrompts", () => {
 		expect(moveCalls(db)[0][2].draft).toMatchObject({ languageModelId: 4 });
 		expect(moveCalls(db)[0][2].commit).toMatchObject({
 			model: expect.objectContaining({ languageModelId: 4 }),
-			message: "Move to gpt-6.1-sol: gpt-5 was shut down on 2026-12-11",
+			message: "Move to gpt-6.2-sol: gpt-5 was shut down on 2026-12-11",
 			authorId: 7,
 		});
 	});
@@ -184,7 +185,7 @@ describe("migrateRetiredModelPrompts", () => {
 		// Draft and commit are on different retired models, so each is a call of its own.
 		expect(db.prompts.movePromptOffModel).not.toHaveBeenCalled();
 		expect(console.log).toHaveBeenCalledWith(
-			expect.stringContaining("draft gpt-5-mini -> gpt-6-luna, productive commit gpt-5 -> gpt-6.1-sol"),
+			expect.stringContaining("draft gpt-5-mini -> gpt-6.1-terra, productive commit gpt-5 -> gpt-6.2-sol"),
 		);
 	});
 
@@ -212,7 +213,7 @@ describe("migrateRetiredModelPrompts", () => {
 		);
 	});
 
-	it("keeps the author's output cap and starts reasoning low", async () => {
+	it("drops the temperature and an output cap the target does not declare, and starts reasoning at none", async () => {
 		const config = { max_tokens: 100000, temperature: 0.2 };
 		const db = makeDb([{ id: 20, languageModelId: 7, languageModelConfig: config }], {});
 
@@ -221,7 +222,7 @@ describe("migrateRetiredModelPrompts", () => {
 		const sent = moveCalls(db)[0][2].draft?.languageModelConfig;
 		expect(sent).not.toHaveProperty("temperature");
 		expect(sent).toMatchObject({ reasoning_effort: "none" });
-		// Luna declares no output cap: nothing is injected in its place.
+		// GPT-5.6 Luna declares no output cap: nothing is injected in its place.
 		expect(sent).not.toHaveProperty("max_tokens");
 	});
 
@@ -247,7 +248,7 @@ describe("migrateRetiredModelPrompts", () => {
 		expect(result).toEqual({ drafts: 0, commits: 0, skipped: 1 });
 		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(9, 2);
 		expect(console.log).toHaveBeenCalledWith(
-			'  prompt 21 "Summarize" (project 3): NOT moved — gpt-6-luna is disabled for organization 9',
+			'  prompt 21 "Summarize" (project 3): NOT moved — gpt-6.1-terra is disabled for organization 9',
 		);
 	});
 
@@ -289,7 +290,7 @@ describe("migrateRetiredModelPrompts", () => {
 	});
 
 	// GPT-5 pro only ever reasoned at high effort; a move must not start it at Sol's lowest.
-	it("gpt-5-pro → gpt-6.1-sol keeps reasoning high", async () => {
+	it("gpt-5-pro → gpt-6.2-sol keeps reasoning high", async () => {
 		const db = makeDb(
 			[{ id: 30, languageModelId: 8, languageModelConfig: { reasoning_effort: "high" } }],
 			{ 30: commit(8, {}) },
@@ -326,19 +327,20 @@ describe("migrateRetiredModelPrompts", () => {
 		expect(byFrom[3].draft).toBeUndefined();
 		expect(byFrom[3].commit).toMatchObject({
 			model: expect.objectContaining({ languageModelId: 4 }),
-			message: "Move to gpt-6.1-sol: gpt-5 was shut down on 2026-12-11",
+			message: "Move to gpt-6.2-sol: gpt-5 was shut down on 2026-12-11",
 		});
 	});
 
 	it("asks once whether a target is enabled when draft and commit share it", async () => {
-		const db = makeDb([{ id: 32, languageModelId: 1, languageModelConfig: {} }], {
-			32: commit(7),
+		// Draft on gpt-5 and commit on gpt-5-pro both move to gpt-6.2-sol.
+		const db = makeDb([{ id: 32, languageModelId: 3, languageModelConfig: {} }], {
+			32: commit(8),
 		});
 
 		await migrateRetiredModelPrompts(db as unknown as Database, 7);
 
 		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledTimes(1);
-		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(1, 2);
+		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(1, 4);
 		expect(moveCalls(db)).toHaveLength(2);
 	});
 

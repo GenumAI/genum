@@ -259,7 +259,17 @@ describe("PromptService.getModelsForOrganization", () => {
 		const models = await service.getModelsForOrganization(1);
 
 		expect(models).toEqual([
-			{ ...GPT_4O, cacheReadPrice: 1.25, cacheWritePrice: null, lifecycle: null },
+			{
+				...GPT_4O,
+				cacheReadPrice: 1.25,
+				cacheWritePrice: null,
+				lifecycle: {
+					status: "deprecated",
+					retiresOn: "2027-01-14",
+					replacement: "gpt-6.1-terra",
+					replacementDisplayName: "GPT-6.1 Terra",
+				},
+			},
 			{ ...custom, cacheReadPrice: null, cacheWritePrice: null, lifecycle: null },
 		]);
 	});

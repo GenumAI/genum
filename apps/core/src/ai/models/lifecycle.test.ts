@@ -8,6 +8,7 @@ vi.mock("@/ai/runner/system", () => ({
 	SYSTEM_PROMPTS: new Proxy({}, { get: (_, key) => key }),
 }));
 
+import { DEFAULT_MODEL } from "@/database/repositories/LanguageModelsRepository";
 import { DEFAULT_SYSTEM_PROMPTS_DATA } from "@/database/seed/system-prompts";
 import { getModelLifecycle, retiredModelMessage, withLifecycle } from "./lifecycle";
 import { model } from "./builder";
@@ -133,6 +134,15 @@ describe("registry lifecycle entries", () => {
 		DEFAULT_SYSTEM_PROMPTS_DATA.map((p) => [p.name, p.languageModelName] as const),
 	)("system prompt %s runs on a model its vendor is not withdrawing", (_, modelName) => {
 		const m = ALL_MODELS.find((r) => r.name === modelName);
+		expect(m).toBeDefined();
+		expect(m?.lifecycle).toBeUndefined();
+	});
+
+	// New prompts are created on DEFAULT_MODEL; deprecating it fails here until the constant moves.
+	it("creates new prompts on a model its vendor is not withdrawing", () => {
+		const m = ALL_MODELS.find(
+			(r) => r.name === DEFAULT_MODEL.name && r.vendor === DEFAULT_MODEL.vendor,
+		);
 		expect(m).toBeDefined();
 		expect(m?.lifecycle).toBeUndefined();
 	});

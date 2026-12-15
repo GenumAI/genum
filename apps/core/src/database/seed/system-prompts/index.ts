@@ -96,12 +96,13 @@ export const DEFAULT_SYSTEM_PROMPTS_DATA: SystemPromptData[] = [
 	{
 		name: SYSTEM_PROMPTS.SPEECH_TO_TEXT,
 		value: "SPEECH-TO-TEXT. Prompt is not required",
-		languageModelName: "gpt-4o",
+		// Transcription runs on whisper-1; this row only names the system prompt's model, and it
+		// must not be one its vendor is withdrawing (gpt-4o shuts down on 2027-01-14).
+		languageModelName: "gpt-5.6-luna",
 		languageModelConfig: {
 			tools: [],
-			max_tokens: 5,
-			temperature: 0,
 			response_format: "text",
+			reasoning_effort: "low",
 		},
 	},
 	{

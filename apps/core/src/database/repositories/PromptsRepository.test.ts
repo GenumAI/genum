@@ -17,8 +17,8 @@ function makeMockPrisma() {
 }
 
 const DEFAULT_MODEL_ROW = {
-	id: 1,
-	name: "gpt-4o",
+	id: 57,
+	name: "gpt-6.1-terra",
 	vendor: AiVendor.OPENAI,
 	parametersConfig: null,
 };
@@ -37,7 +37,7 @@ describe("PromptsRepository.newProjectPrompt", () => {
 	});
 
 	it("falls back to the default language model when no override is given (unchanged historical behavior)", async () => {
-		mockPrisma.languageModel.findUnique.mockResolvedValue(DEFAULT_MODEL_ROW);
+		mockPrisma.languageModel.findFirst.mockResolvedValue(DEFAULT_MODEL_ROW);
 		mockPrisma.prompt.create.mockResolvedValue({ id: 99 });
 
 		await repo.newProjectPrompt(10, { name: "n", value: "v" }, 5);
@@ -47,12 +47,11 @@ describe("PromptsRepository.newProjectPrompt", () => {
 				name: "n",
 				value: "v",
 				languageModelConfig: {
-					temperature: 1,
-					max_tokens: 16384,
+					reasoning_effort: "medium",
 					response_format: "text",
 					tools: [],
 				},
-				languageModel: { connect: { id: 1 } },
+				languageModel: { connect: { id: 57 } },
 				project: { connect: { id: 10 } },
 				branches: { create: { name: "master" } },
 			},
