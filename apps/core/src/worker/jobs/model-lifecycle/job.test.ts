@@ -102,7 +102,7 @@ function setup(over: Partial<ModelLifecycleDeps> = {}) {
 	});
 	const controller = new AbortController();
 	const run = () => job.run({ signal: controller.signal, slot: SLOT });
-	return { job, run, log, deliverNotice, deliverReminder, signal: controller.signal };
+	return { job, run, log, deliverNotice, deliverReminder, controller, signal: controller.signal };
 }
 
 describe("model-lifecycle job", () => {
@@ -125,13 +125,13 @@ describe("model-lifecycle job", () => {
 		}));
 	});
 
-	it("is registered daily (hourly wake, 24 h slot)", () => {
+	it("is registered daily (hourly wake, 24 h slot, 45 min to run)", () => {
 		expect(jobs).toContainEqual(
 			expect.objectContaining({
 				name: "model-lifecycle",
 				everyMs: 3_600_000,
 				slotMs: 86_400_000,
-				timeoutMs: 300_000,
+				timeoutMs: 45 * 60_000,
 			}),
 		);
 	});
@@ -198,6 +198,51 @@ describe("model-lifecycle job", () => {
 		expect(deliverNotice).toHaveBeenCalledTimes(1);
 		expect(deliverReminder).toHaveBeenCalledTimes(1);
 		expect(notices.recordDelivered).not.toHaveBeenCalled();
+	});
+
+	it("reminds the operator before any organization, even if the organization loop throws", async () => {
+		mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+		const order: string[] = [];
+		const boom = new Error("audience query failed");
+		audience.mockImplementation(async () => {
+			order.push("audience");
+			throw boom;
+		});
+		const deliverReminder = vi.fn(async () => {
+			order.push("reminder");
+			return true;
+		});
+		const { run } = setup({ deliverReminder });
+		await expect(run()).rejects.toBe(boom);
+		expect(deliverReminder).toHaveBeenCalledTimes(1);
+		expect(order).toEqual(["reminder", "audience"]);
+	});
+
+	it("logs how many organizations remained when the run is aborted", async () => {
+		onModels.mockResolvedValue([prompt(1, 4, [1]), prompt(2, 5, [1]), prompt(3, 6, [1])]);
+		const box: { controller?: AbortController } = {};
+		const deliverNotice = vi.fn(async (d: { noticeId: string }) => {
+			// The timeout fires while the second organization's post is in flight.
+			if (d.noticeId.startsWith("5-")) {
+				box.controller?.abort(new Error("timed out"));
+				throw new Error("aborted");
+			}
+			return true;
+		});
+		const s = setup({ deliverNotice });
+		box.controller = s.controller;
+		await expect(s.run()).rejects.toThrow("aborted");
+		expect(notices.recordDelivered).toHaveBeenCalledTimes(1);
+		expect(s.log).toHaveBeenCalledWith(
+			"[worker] model-lifecycle aborted with 2 of 3 organizations left",
+		);
+	});
+
+	it("does not log an abort for an ordinary failure", async () => {
+		audience.mockRejectedValue(new Error("db down"));
+		const { run, log } = setup();
+		await expect(run()).rejects.toThrow("db down");
+		expect(log.mock.calls.some(([l]) => l.includes("aborted"))).toBe(false);
 	});
 
 	it("drops moves 48 h old", async () => {

@@ -81,7 +81,8 @@ export function createModelLifecycleJob(deps: ModelLifecycleDeps = {}): Job {
 		name: MODEL_LIFECYCLE,
 		everyMs: 3_600_000,
 		slotMs: 86_400_000,
-		timeoutMs: 300_000,
+		// Hundreds of organizations, each one post that may wait out the webhook timeout.
+		timeoutMs: 45 * 60_000,
 		async run({ signal, slot }) {
 			const day = utcDay(slot);
 			const at = now();
@@ -91,6 +92,32 @@ export function createModelLifecycleJob(deps: ModelLifecycleDeps = {}): Job {
 			const operator = operatorModels(models);
 			const ids = [...new Set([...due, ...operator].map((m) => m.id))];
 			const prompts = await db.prompts.getPromptsOnModelsByOrg(ids);
+
+			// The operator's reminder goes first: one cheap post, attempted every run, so nothing
+			// in the organization loop (a dead webhook, a throw, the timeout) can cost it.
+			const reminder = buildOperatorReminder(operator, prompts);
+			if (reminder.length > 0) {
+				if (!env.OPS_ALERT_EMAIL) {
+					for (const m of reminder)
+						log(`[worker] model-lifecycle operator: ${m.message}`);
+				} else {
+					signal.throwIfAborted();
+					const ok = await deliverReminder(
+						{
+							reminderId: `ops-${day}`,
+							recipients: [env.OPS_ALERT_EMAIL],
+							models: reminder,
+							stage: env.NODE_ENV,
+						},
+						{ signal },
+					);
+					if (!ok) {
+						log(
+							`[worker] model-lifecycle reminderId=ops-${day} not delivered: ${reminder.map((m) => m.message).join(" ")}`,
+						);
+					}
+				}
+			}
 
 			// Decision 1: a move is retried for 48 h, then dropped once, with a line saying so.
 			const pending = await db.modelNotices.listPendingMoves();
@@ -128,71 +155,60 @@ export function createModelLifecycleJob(deps: ModelLifecycleDeps = {}): Job {
 
 			let delivered = 0;
 			let failed = 0;
-			for (const notice of notices) {
-				const noticeId = `${notice.organizationId}-${day}`;
-				const audience = await db.organization.getAlertAudience(notice.organizationId);
-				if (!audience) {
-					// Deleted since the query; the cascade takes its notices and moves with it.
-					log(
-						`[worker] model-lifecycle noticeId=${noticeId} organization ${notice.organizationId} is gone, skipped`,
-					);
-					continue;
-				}
-				const recipients = liveRecipients(audience.emails);
-				if (recipients.length === 0) {
-					// Nobody to tell is handled, or it would be retried with the same outcome.
-					log(`[worker] model-lifecycle noticeId=${noticeId} no recipients, recorded`);
-					await db.modelNotices.recordDelivered(notice.records, notice.moveIds, at);
-					continue;
-				}
-				// A dead webhook costs one timeout per run, not one per organization.
-				if (failed > 0) continue;
+			/** Index of the organization being notified, for the abort log. */
+			let current = 0;
+			try {
+				for (const [i, notice] of notices.entries()) {
+					current = i;
+					const noticeId = `${notice.organizationId}-${day}`;
+					const audience = await db.organization.getAlertAudience(notice.organizationId);
+					if (!audience) {
+						// Deleted since the query; the cascade takes its notices and moves with it.
+						log(
+							`[worker] model-lifecycle noticeId=${noticeId} organization ${notice.organizationId} is gone, skipped`,
+						);
+						continue;
+					}
+					const recipients = liveRecipients(audience.emails);
+					if (recipients.length === 0) {
+						// Nobody to tell is handled, or it would be retried with the same outcome.
+						log(
+							`[worker] model-lifecycle noticeId=${noticeId} no recipients, recorded`,
+						);
+						await db.modelNotices.recordDelivered(notice.records, notice.moveIds, at);
+						continue;
+					}
+					// A dead webhook costs one timeout per run, not one per organization.
+					if (failed > 0) continue;
 
-				signal.throwIfAborted();
-				const ok = await deliverNotice(
-					{
-						noticeId,
-						organization: { id: audience.id, name: audience.name },
-						recipients,
-						models: notice.models,
-						stage: env.NODE_ENV,
-					},
-					{ signal },
-				);
-				if (ok) {
-					delivered++;
-					await db.modelNotices.recordDelivered(notice.records, notice.moveIds, at);
-				} else {
-					failed++;
-					log(
-						`[worker] model-lifecycle noticeId=${noticeId} not delivered, will retry tomorrow`,
-					);
-				}
-			}
-
-			// One post, so it is attempted even after an organization's failed.
-			const reminder = buildOperatorReminder(operator, prompts);
-			if (reminder.length > 0) {
-				if (!env.OPS_ALERT_EMAIL) {
-					for (const m of reminder)
-						log(`[worker] model-lifecycle operator: ${m.message}`);
-				} else {
 					signal.throwIfAborted();
-					const ok = await deliverReminder(
+					const ok = await deliverNotice(
 						{
-							reminderId: `ops-${day}`,
-							recipients: [env.OPS_ALERT_EMAIL],
-							models: reminder,
+							noticeId,
+							organization: { id: audience.id, name: audience.name },
+							recipients,
+							models: notice.models,
 							stage: env.NODE_ENV,
 						},
 						{ signal },
 					);
-					if (!ok) {
+					if (ok) {
+						delivered++;
+						await db.modelNotices.recordDelivered(notice.records, notice.moveIds, at);
+					} else {
+						failed++;
 						log(
-							`[worker] model-lifecycle reminderId=ops-${day} not delivered: ${reminder.map((m) => m.message).join(" ")}`,
+							`[worker] model-lifecycle noticeId=${noticeId} not delivered, will retry tomorrow`,
 						);
 					}
 				}
+			} catch (error) {
+				if (signal.aborted) {
+					log(
+						`[worker] model-lifecycle aborted with ${notices.length - current} of ${notices.length} organizations left`,
+					);
+				}
+				throw error;
 			}
 
 			log(
