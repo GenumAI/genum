@@ -12,6 +12,7 @@ import { isCloudInstance } from "@/utils/env";
 import { AiVendor } from "@/prisma";
 import { HttpError } from "@/utils/errors";
 import type { OrganizationQuota } from "@/prisma";
+import { noticeQuotaInBackground } from "@/services/quota/send";
 
 vi.mock("@/database/db", () => ({
 	db: {
@@ -32,6 +33,8 @@ vi.mock("@/database/db", () => ({
 		},
 	},
 }));
+
+vi.mock("@/services/quota/send", () => ({ noticeQuotaInBackground: vi.fn() }));
 
 vi.mock("@/utils/env", () => ({
 	isCloudInstance: vi.fn(),
@@ -145,6 +148,36 @@ describe("AccessService", () => {
 		describe("Cloud Instance", () => {
 			beforeEach(() => {
 				vi.mocked(isCloudInstance).mockReturnValue(true);
+			});
+
+			it("retries the 100% notice from the spent branch", async () => {
+				const quota = {
+					id: 1,
+					organizationId: mockOrgId,
+					balance: 0,
+					grantedAmount: 5,
+					grantedAt: new Date("2026-12-19T09:00:00.000Z"),
+					notifiedLevel: 0,
+					notifiedAt: null,
+					createdAt: new Date(),
+					updatedAt: new Date(),
+				} as OrganizationQuota;
+				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue(null);
+
+				await expect(getApiKeyByQuota(quota, mockOrgId, mockVendor)).rejects.toBeInstanceOf(
+					ProviderKeyMissingError,
+				);
+				expect(noticeQuotaInBackground).toHaveBeenCalledWith(quota);
+			});
+
+			it("sends no notice while quota remains", async () => {
+				vi.mocked(db.system.getSystemOrganizationId).mockResolvedValue(1);
+				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue({
+					key: "sys",
+				} as never);
+
+				await getApiKeyByQuota(quotaOf(2), mockOrgId, mockVendor);
+				expect(noticeQuotaInBackground).not.toHaveBeenCalled();
 			});
 
 			it("should return user API key when balance is 0 or less", async () => {

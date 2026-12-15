@@ -23,7 +23,11 @@ vi.mock("@/database/db", () => ({
 			recordNotified: vi.fn(),
 			close: vi.fn(),
 		},
-		organization: { getAlertAudience: vi.fn(), deleteExpiredInvites: vi.fn() },
+		organization: {
+			getAlertAudience: vi.fn(),
+			deleteExpiredInvites: vi.fn(),
+			isFullQuotaNoticeActive: vi.fn(),
+		},
 		prompts: { getPromptsByIds: vi.fn() },
 	},
 }));
@@ -31,7 +35,7 @@ vi.mock("@/database/db", () => ({
 import { db } from "@/database/db";
 import type { IncidentKey } from "@/database/repositories/AlertIncidentsRepository";
 import type { OrgAlertData } from "@/services/webhooks/webhooks";
-import { jobs } from "../index";
+import { buildJobs, jobs } from "../index";
 import { createFailureAlertsJob, type FailureAlertsDeps } from "./index";
 import type { FailureGroup, ModelGoneGroup } from "./window";
 
@@ -268,6 +272,23 @@ describe("failure-alerts job", () => {
 		await run(makeJob([group({ kind: "no_provider_key" })], { fullQuotaNoticeActive }));
 
 		expect(fullQuotaNoticeActive).toHaveBeenCalledWith(4, NOW);
+		expect(incidents.open).not.toHaveBeenCalled();
+	});
+
+	it("failure-alerts asks the quota for no_provider_key suppression", async () => {
+		const quotaActive = vi.mocked(db.organization.isFullQuotaNoticeActive);
+		quotaActive.mockResolvedValue(true);
+		const job = buildJobs({
+			now: () => NOW,
+			queryWindow: vi.fn().mockResolvedValue([group({ kind: "no_provider_key" })]),
+			queryModelGone: vi.fn().mockResolvedValue([]),
+			deliver,
+			log,
+		}).find((j) => j.name === "failure-alerts");
+		if (!job) throw new Error("failure-alerts is not registered");
+		await job.run({ signal, slot: NOW });
+
+		expect(quotaActive).toHaveBeenCalledWith(4, NOW);
 		expect(incidents.open).not.toHaveBeenCalled();
 	});
 

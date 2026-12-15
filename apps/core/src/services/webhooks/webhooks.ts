@@ -83,6 +83,23 @@ export type ModelLifecycleReminderData = {
 	stage: string;
 };
 
+/**
+ * One organization's Genum quota notice, at 80 % used and at 100 %. `noticeId` is
+ * `<orgId>-<level>-<grantedAt ISO>`: one per level per grant. It is resent unchanged after a
+ * failed delivery (and may be posted twice when two processes race), so the consumer must
+ * drop a repeat. `granted` is the USD granted, `remaining` the USD left.
+ */
+export type QuotaNoticeData = {
+	noticeId: string;
+	level: 80 | 100;
+	organization: { id: number; name: string };
+	recipients: string[];
+	granted: number;
+	remaining: number;
+	message: string;
+	stage: string;
+};
+
 type WebhookPayload =
 	| {
 			type: "orgInviteEmail";
@@ -106,6 +123,7 @@ type WebhookPayload =
 	| { type: "orgAlert"; data: OrgAlertData }
 	| { type: "modelLifecycleNotice"; data: ModelLifecycleNoticeData }
 	| { type: "modelLifecycleReminder"; data: ModelLifecycleReminderData }
+	| { type: "quotaNotice"; data: QuotaNoticeData }
 	| {
 			type: "postRegister";
 			data: {
@@ -217,6 +235,14 @@ async function modelLifecycleReminder(
 	return delivered({ type: "modelLifecycleReminder", data }, opts);
 }
 
+/**
+ * One quota notice. The sender records the level only on `true`, so a `false` is retried
+ * under the same `noticeId`; the consumer must drop a `noticeId` it has already handled.
+ */
+async function quotaNotice(data: QuotaNoticeData, opts?: SendOpts): Promise<boolean> {
+	return delivered({ type: "quotaNotice", data }, opts);
+}
+
 async function postRegister(
 	user: {
 		id: number;
@@ -251,4 +277,5 @@ export const webhooks = {
 	orgAlert,
 	modelLifecycleNotice,
 	modelLifecycleReminder,
+	quotaNotice,
 };
