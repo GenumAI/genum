@@ -9,6 +9,8 @@ const model = (id: number, name: string, apiKeyId: number | null = null) => ({
 	vendor: AiVendor.OPENAI,
 	apiKeyId,
 	parametersConfig: null,
+	promptPrice: 0.1,
+	completionPrice: 0.4,
 });
 
 const MODELS = [
@@ -18,22 +20,59 @@ const MODELS = [
 	model(4, "gpt-6.1-sol"),
 	model(5, "gpt-5.1"), // deprecated, still runs
 	model(6, "gpt-5-mini", 99), // a custom provider's model that only shares the name
+	model(7, "gpt-4.1-nano"), // retired -> gpt-6-luna
 ];
 
-type Row = { id: number; languageModelId: number; languageModelConfig: object };
+type Row = {
+	id: number;
+	languageModelId: number;
+	languageModelConfig: object;
+	name?: string;
+	projectId?: number;
+	project?: { organizationId: number };
+};
 type Commit = Row & { value: string; placeholders: null; audit: null };
 
 function makeDb(prompts: Row[], commits: Record<number, Commit | null>) {
 	return {
-		languageModels: { getModels: vi.fn(async () => MODELS) },
+		languageModels: {
+			getModels: vi.fn(async () => MODELS),
+			isModelAvailableForOrg: vi.fn(async (_orgId: number, _modelId: number) => true),
+		},
+		testcases: {
+			countByStatusForPrompt: vi.fn(async (_id: number) => [] as { _count: number }[]),
+		},
 		prompts: {
-			getPromptsOnModels: vi.fn(async () => prompts),
+			getPromptsOnModels: vi.fn(async () =>
+				prompts.map((p) => ({
+					name: "p",
+					projectId: 1,
+					project: { organizationId: 1 },
+					...p,
+				})),
+			),
 			getProductiveCommit: vi.fn(async (id: number) => commits[id] ?? null),
-			updatePromptLLMConfig: vi.fn(async () => ({})),
-			commitVersionWithModel: vi.fn(async () => ({})),
+			movePromptOffModel: vi.fn(
+				async (
+					_id: number,
+					_from: number,
+					move: { draft?: unknown; commit?: unknown },
+				) => ({ draft: !!move.draft, commit: !!move.commit }),
+			),
 		},
 	};
 }
+
+type Move = {
+	draft?: { languageModelId: number; languageModelConfig: Record<string, unknown> };
+	commit?: {
+		model: { languageModelId: number; languageModelConfig: Record<string, unknown> };
+		message: string;
+		authorId: number;
+	};
+};
+const moveCalls = (db: ReturnType<typeof makeDb>) =>
+	db.prompts.movePromptOffModel.mock.calls as unknown as [number, number, Move][];
 
 const commit = (languageModelId: number, languageModelConfig: object = {}): Commit => ({
 	id: 500,
@@ -58,24 +97,22 @@ describe("migrateRetiredModelPrompts", () => {
 
 		await migrateRetiredModelPrompts(db as unknown as Database, 7);
 
-		const draft = db.prompts.updatePromptLLMConfig.mock.calls[0] as unknown[];
-		expect(draft[0]).toBe(10);
-		expect(draft[1]).toMatchObject({ languageModelId: 2 });
+		expect(moveCalls(db)).toHaveLength(1);
+		const [id, from, move] = moveCalls(db)[0];
+		expect(id).toBe(10);
+		expect(from).toBe(1);
+		expect(move.draft).toMatchObject({ languageModelId: 2 });
 		// GPT-6 Luna takes no verbosity, and no successor has "minimal".
-		const draftConfig = (draft[1] as { languageModelConfig: object }).languageModelConfig;
-		expect(draftConfig).toMatchObject({ reasoning_effort: "low" });
-		expect(draftConfig).not.toHaveProperty("verbosity");
-
-		expect(db.prompts.commitVersionWithModel).toHaveBeenCalledWith(
-			10,
-			expect.objectContaining({ value: "committed text" }),
-			expect.objectContaining({
+		expect(move.draft?.languageModelConfig).toMatchObject({ reasoning_effort: "low" });
+		expect(move.draft?.languageModelConfig).not.toHaveProperty("verbosity");
+		expect(move.commit).toEqual({
+			model: expect.objectContaining({
 				languageModelId: 2,
 				languageModelConfig: expect.objectContaining({ reasoning_effort: "low" }),
 			}),
-			"Move to gpt-6-luna: gpt-5-mini was shut down on 2026-12-11",
-			7,
-		);
+			message: "Move to gpt-6-luna: gpt-5-mini was shut down on 2026-12-11",
+			authorId: 7,
+		});
 	});
 
 	it("moves a flagship to GPT-6.1 Sol", async () => {
@@ -85,17 +122,13 @@ describe("migrateRetiredModelPrompts", () => {
 
 		await migrateRetiredModelPrompts(db as unknown as Database, 7);
 
-		expect(db.prompts.updatePromptLLMConfig).toHaveBeenCalledWith(
-			11,
-			expect.objectContaining({ languageModelId: 4 }),
-		);
-		expect(db.prompts.commitVersionWithModel).toHaveBeenCalledWith(
-			11,
-			expect.anything(),
-			expect.objectContaining({ languageModelId: 4 }),
-			"Move to gpt-6.1-sol: gpt-5 was shut down on 2026-12-11",
-			7,
-		);
+		expect(moveCalls(db)[0][0]).toBe(11);
+		expect(moveCalls(db)[0][2].draft).toMatchObject({ languageModelId: 4 });
+		expect(moveCalls(db)[0][2].commit).toMatchObject({
+			model: expect.objectContaining({ languageModelId: 4 }),
+			message: "Move to gpt-6.1-sol: gpt-5 was shut down on 2026-12-11",
+			authorId: 7,
+		});
 	});
 
 	// The author moved the draft already but never committed: the API still serves the old model.
@@ -106,8 +139,9 @@ describe("migrateRetiredModelPrompts", () => {
 
 		await migrateRetiredModelPrompts(db as unknown as Database, 7);
 
-		expect(db.prompts.updatePromptLLMConfig).not.toHaveBeenCalled();
-		expect(db.prompts.commitVersionWithModel).toHaveBeenCalledTimes(1);
+		expect(moveCalls(db)).toHaveLength(1);
+		expect(moveCalls(db)[0][2].draft).toBeUndefined();
+		expect(moveCalls(db)[0][2].commit).toBeDefined();
 	});
 
 	it("moves only the draft when the productive commit is on a current model", async () => {
@@ -117,8 +151,9 @@ describe("migrateRetiredModelPrompts", () => {
 
 		await migrateRetiredModelPrompts(db as unknown as Database, 7);
 
-		expect(db.prompts.updatePromptLLMConfig).toHaveBeenCalledTimes(1);
-		expect(db.prompts.commitVersionWithModel).not.toHaveBeenCalled();
+		expect(moveCalls(db)).toHaveLength(1);
+		expect(moveCalls(db)[0][2].draft).toBeDefined();
+		expect(moveCalls(db)[0][2].commit).toBeUndefined();
 	});
 
 	it("leaves prompts on a deprecated model, which still runs, to their authors", async () => {
@@ -131,8 +166,7 @@ describe("migrateRetiredModelPrompts", () => {
 		expect(db.prompts.getPromptsOnModels).toHaveBeenCalledWith(
 			expect.not.arrayContaining([5, 6]),
 		);
-		expect(db.prompts.updatePromptLLMConfig).not.toHaveBeenCalled();
-		expect(db.prompts.commitVersionWithModel).not.toHaveBeenCalled();
+		expect(db.prompts.movePromptOffModel).not.toHaveBeenCalled();
 	});
 
 	it("reports what it would move and writes nothing on a dry run", async () => {
@@ -144,9 +178,9 @@ describe("migrateRetiredModelPrompts", () => {
 			dryRun: true,
 		});
 
-		expect(result).toEqual({ drafts: 1, commits: 1 });
-		expect(db.prompts.updatePromptLLMConfig).not.toHaveBeenCalled();
-		expect(db.prompts.commitVersionWithModel).not.toHaveBeenCalled();
+		expect(result).toEqual({ drafts: 1, commits: 1, skipped: 0 });
+		// Draft and commit are on different retired models, so each is a call of its own.
+		expect(db.prompts.movePromptOffModel).not.toHaveBeenCalled();
 		expect(console.log).toHaveBeenCalledWith(
 			expect.stringContaining("draft gpt-5-mini -> gpt-6-luna, productive commit gpt-5 -> gpt-6.1-sol"),
 		);
@@ -161,14 +195,94 @@ describe("migrateRetiredModelPrompts", () => {
 			],
 			{},
 		);
-		db.prompts.updatePromptLLMConfig.mockRejectedValueOnce(new Error("boom"));
+		db.prompts.movePromptOffModel.mockRejectedValueOnce(new Error("boom"));
 
-		await expect(migrateRetiredModelPrompts(db as unknown as Database, 7)).resolves.toEqual({ drafts: 1, commits: 0 });
+		await expect(migrateRetiredModelPrompts(db as unknown as Database, 7)).resolves.toEqual({
+			drafts: 1,
+			commits: 0,
+			skipped: 0,
+		});
 
-		expect(db.prompts.updatePromptLLMConfig).toHaveBeenCalledTimes(2);
+		expect(db.prompts.movePromptOffModel).toHaveBeenCalledTimes(2);
 		expect(console.error).toHaveBeenCalledWith(
 			expect.stringContaining("prompt 15"),
 			expect.any(Error),
 		);
+	});
+
+	it("keeps the author's output cap and starts reasoning low", async () => {
+		const config = { max_tokens: 100000, temperature: 0.2 };
+		const db = makeDb([{ id: 20, languageModelId: 7, languageModelConfig: config }], {});
+
+		await migrateRetiredModelPrompts(db as unknown as Database, 7);
+
+		const sent = moveCalls(db)[0][2].draft?.languageModelConfig;
+		expect(sent).not.toHaveProperty("temperature");
+		expect(sent).toMatchObject({ reasoning_effort: "none" });
+		// Luna declares no output cap: nothing is injected in its place.
+		expect(sent).not.toHaveProperty("max_tokens");
+	});
+
+	it("does not move a prompt onto a model its organization disabled", async () => {
+		const db = makeDb(
+			[
+				{
+					id: 21,
+					name: "Summarize",
+					projectId: 3,
+					project: { organizationId: 9 },
+					languageModelId: 1,
+					languageModelConfig: {},
+				},
+			],
+			{ 21: commit(1) },
+		);
+		db.languageModels.isModelAvailableForOrg.mockResolvedValue(false);
+
+		const result = await migrateRetiredModelPrompts(db as unknown as Database, 7);
+
+		expect(db.prompts.movePromptOffModel).not.toHaveBeenCalled();
+		expect(result).toEqual({ drafts: 0, commits: 0, skipped: 1 });
+		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(9, 2);
+		expect(console.log).toHaveBeenCalledWith(
+			'  prompt 21 "Summarize" (project 3): NOT moved — gpt-6-luna is disabled for organization 9',
+		);
+	});
+
+	it("prints each setting change and the price change on a dry run", async () => {
+		const db = makeDb(
+			[{ id: 22, languageModelId: 7, languageModelConfig: { temperature: 0.2 } }],
+			{},
+		);
+		db.testcases.countByStatusForPrompt.mockResolvedValue([{ _count: 2 }, { _count: 1 }]);
+
+		await migrateRetiredModelPrompts(db as unknown as Database, 7, { dryRun: true });
+
+		const lines = (console.log as unknown as { mock: { calls: string[][] } }).mock.calls.map(
+			(c) => c[0],
+		);
+		expect(lines).toContainEqual(expect.stringContaining("temperature: 0.2 → (dropped)"));
+		expect(lines).toContainEqual(expect.stringContaining("price per 1M: in $0.10 → $0.10"));
+		expect(lines).toContainEqual(
+			expect.stringContaining("3 testcases may need new expected outputs"),
+		);
+		expect(db.prompts.movePromptOffModel).not.toHaveBeenCalled();
+	});
+
+	it("prints settings unchanged when nothing changes", async () => {
+		const db = makeDb(
+			[
+				{
+					id: 23,
+					languageModelId: 1,
+					languageModelConfig: { reasoning_effort: "low", response_format: "text", tools: [] },
+				},
+			],
+			{},
+		);
+
+		await migrateRetiredModelPrompts(db as unknown as Database, 7, { dryRun: true });
+
+		expect(console.log).toHaveBeenCalledWith(expect.stringContaining("settings unchanged"));
 	});
 });
