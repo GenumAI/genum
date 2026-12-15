@@ -17,8 +17,7 @@ export type MailCreateProjectResult =
 	| { ok: false; reason: "user_not_found" | "forbidden" };
 
 export type MailMintKeyResult =
-	| { ok: true; key: string }
-	| { ok: false; reason: "user_not_found" | "forbidden" };
+	{ ok: true; key: string } | { ok: false; reason: "user_not_found" | "forbidden" };
 
 /**
  * Acting-for-user operations behind /service/mail/*. Every method resolves the

@@ -81,7 +81,15 @@ export function planTable(
 	desired: number | null,
 ): TablePlan {
 	const byName = new Map(columns.map((c) => [c.name, c]));
-	const plan: TablePlan = { table, set: [], remove: [], foreign: [], oldDays: null, types: {}, extras: {} };
+	const plan: TablePlan = {
+		table,
+		set: [],
+		remove: [],
+		foreign: [],
+		oldDays: null,
+		types: {},
+		extras: {},
+	};
 	let anyForever = false;
 	let maxDays: number | null = null;
 

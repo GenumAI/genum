@@ -29,12 +29,7 @@ import type { MailCallFailure, MailErasureClient } from "./mail-erasure-client";
  */
 
 export type ClosureStep =
-	| "lab_guard"
-	| "mail_guard"
-	| "auth0_lockout"
-	| "mail_erase"
-	| "lab_erase"
-	| "auth0_delete";
+	"lab_guard" | "mail_guard" | "auth0_lockout" | "mail_erase" | "lab_erase" | "auth0_delete";
 
 export type ClosureOutcome =
 	| { status: "not_found" }
