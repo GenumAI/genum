@@ -15,6 +15,7 @@ import {
 	type ModelLifecycleNoticeData,
 	type ModelLifecycleReminderData,
 	type OrgAlertData,
+	type QuotaNoticeData,
 } from "./webhooks";
 import { ErrorKind } from "@/services/logger/types";
 
@@ -225,6 +226,46 @@ describe.each([
 	it("reports not-delivered when no webhook is configured", async () => {
 		mockEnv.WEBHOOK_URL = "";
 		await expect(post()).resolves.toBe(false);
+		expect(axiosMock.post).not.toHaveBeenCalled();
+	});
+});
+
+describe("quotaNotice", () => {
+	const data: QuotaNoticeData = {
+		noticeId: "4-100-2026-12-19T09:00:00.000Z",
+		level: 100,
+		organization: { id: 4, name: "Acme" },
+		recipients: ["owner@acme.io"],
+		granted: 5,
+		remaining: 0,
+		message: "used up",
+		stage: "production",
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockEnv.WEBHOOK_URL = "https://hooks.example.com/genum";
+		axiosMock.post.mockResolvedValue({ data: {} });
+	});
+
+	it("posts the quotaNotice type", async () => {
+		expect(await webhooks.quotaNotice(data)).toBe(true);
+		const [, payload, options] = axiosMock.post.mock.calls[0];
+		expect(payload).toEqual({ type: "quotaNotice", data });
+		expect(options.timeout).toBe(10_000);
+	});
+
+	it("returns false when the webhook is down", async () => {
+		axiosMock.post.mockRejectedValue(new Error("connect ECONNREFUSED"));
+		const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+
+		await expect(webhooks.quotaNotice(data)).resolves.toBe(false);
+		spy.mockRestore();
+	});
+
+	it("reports not-delivered when no webhook is configured", async () => {
+		mockEnv.WEBHOOK_URL = "";
+		await expect(webhooks.quotaNotice(data)).resolves.toBe(false);
 		expect(axiosMock.post).not.toHaveBeenCalled();
 	});
 });
