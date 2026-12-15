@@ -329,6 +329,11 @@ describe("price context", () => {
 		["gpt-6.1-terra", 2, 7.5, 0.1, 2.5],
 		["gpt-6-sol", 4, 15, 0.4, 5],
 		["gpt-5.6-sol", 10, 45, 1, 12.5],
+		["gpt-5.6-terra", 4, 18, 0.4, 5],
+		["gpt-5.6-luna", 0.4, 1.8, 0.04, 0.5],
+		["gpt-5.5", 10, 45, 1, 10],
+		["gpt-5.5-pro", 60, 270, 60, 60],
+		["gpt-5.4", 5, 22.5, 0.5, 5],
 		["gpt-5.4-pro", 60, 270, 60, 60],
 	])("%s bills a 300K-token prompt at the long-context rate", (name, p, c, cr, cw) => {
 		const listed = ALL_MODELS.find((m) => m.vendor === AiVendor.OPENAI && m.name === name);
@@ -337,7 +342,11 @@ describe("price context", () => {
 		const long = getEffectivePrices(listed, { at: new Date(), inputTokens: 300_000 });
 		const short = getEffectivePrices(listed, { at: new Date(), inputTokens: 272_000 });
 
-		expect(long).toEqual({ prompt: p, completion: c, cacheRead: cr, cacheWrite: cw });
+		// Multiplying decimals (1.2 * 1.5) is not exact; compare to the cent-per-million.
+		expect(long.prompt).toBeCloseTo(p, 9);
+		expect(long.completion).toBeCloseTo(c, 9);
+		expect(long.cacheRead).toBeCloseTo(cr ?? 0, 9);
+		expect(long.cacheWrite).toBeCloseTo(cw ?? 0, 9);
 		expect(short.prompt).toBe(p / 2);
 	});
 });

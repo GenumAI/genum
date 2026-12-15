@@ -10,6 +10,16 @@ const LONG_CONTEXT = { prompt: 2, completion: 1.5 };
 const GPT_6_ASTRA: ListedPrices = { prompt: 10, completion: 50, cacheRead: 1, cacheWrite: 12.5 };
 const GPT_6_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
 /** GPT-6.2 Astra and GPT-6.3 Astra list the same prices. */
+const GPT_5_4: ListedPrices = { prompt: 2.5, completion: 15, cacheRead: 0.25 };
+const GPT_5_5: ListedPrices = { prompt: 5, completion: 30, cacheRead: 0.5 };
+const GPT_5_5_PRO: ListedPrices = { prompt: 30, completion: 180 };
+const GPT_5_6_TERRA: ListedPrices = { prompt: 2, completion: 12, cacheRead: 0.2, cacheWrite: 2.5 };
+const GPT_5_6_LUNA: ListedPrices = {
+	prompt: 0.2,
+	completion: 1.2,
+	cacheRead: 0.02,
+	cacheWrite: 0.25,
+};
 const GPT_5_6_SOL: ListedPrices = { prompt: 5, completion: 30, cacheRead: 0.5, cacheWrite: 6.25 };
 const GPT_6_2_ASTRA: ListedPrices = { prompt: 8, completion: 40, cacheRead: 0.4, cacheWrite: 10 };
 const GPT_6_2_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
@@ -249,7 +259,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-5.4", AiVendor.OPENAI)
 		.displayName("GPT-5.4")
 		.description("A more affordable model for coding and professional work.")
-		.pricing({ prompt: 2.5, completion: 15, cacheRead: 0.25 })
+		.pricing(GPT_5_4, longContextPricing(GPT_5_4, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(["none", "low", "medium", "high", "xhigh"], "medium")
 		.verbosity(["low", "medium", "high"], "medium")
@@ -297,7 +307,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-5.5", AiVendor.OPENAI)
 		.displayName("GPT-5.5")
 		.description("A new class of intelligence for coding and professional work.")
-		.pricing({ prompt: 5, completion: 30, cacheRead: 0.5 })
+		.pricing(GPT_5_5, longContextPricing(GPT_5_5, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(["none", "low", "medium", "high", "xhigh"], "medium")
 		.verbosity(["low", "medium", "high"], "medium")
@@ -310,7 +320,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.description(
 			"GPT-5.5 pro uses more compute to think harder and provide consistently better answers.",
 		)
-		.pricing({ prompt: 30, completion: 180 })
+		.pricing(GPT_5_5_PRO, longContextPricing(GPT_5_5_PRO, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(["none", "low", "medium", "high", "xhigh"], "medium")
 		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
@@ -332,7 +342,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-5.6-terra", AiVendor.OPENAI)
 		.displayName("GPT-5.6 Terra")
 		.description("Balances GPT-5.6 intelligence against cost for everyday production work.")
-		.pricing({ prompt: 2, completion: 12, cacheRead: 0.2, cacheWrite: 2.5 })
+		.pricing(GPT_5_6_TERRA, longContextPricing(GPT_5_6_TERRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
 		.verbosity(["low", "medium", "high"], "medium")
@@ -343,7 +353,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-5.6-luna", AiVendor.OPENAI)
 		.displayName("GPT-5.6 Luna")
 		.description("The cheapest GPT-5.6-class model, for cost-sensitive high-volume workloads.")
-		.pricing({ prompt: 0.2, completion: 1.2, cacheRead: 0.02, cacheWrite: 0.25 })
+		.pricing(GPT_5_6_LUNA, longContextPricing(GPT_5_6_LUNA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
 		.verbosity(["low", "medium", "high"], "medium")
