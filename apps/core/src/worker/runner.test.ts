@@ -105,7 +105,9 @@ describe("startWorker", () => {
 		let signal!: AbortSignal;
 		const run = vi.fn((ctx: { signal: AbortSignal }) => {
 			signal = ctx.signal;
-			return new Promise<void>(() => {});
+			return new Promise<void>((_, reject) =>
+				ctx.signal.addEventListener("abort", () => reject(new Error("aborted"))),
+			);
 		});
 		const { repo, worker } = setup({ run });
 		await vi.advanceTimersByTimeAsync(499);
@@ -160,7 +162,9 @@ describe("startWorker", () => {
 		const run = vi.fn().mockResolvedValue(undefined);
 		const { log, worker } = setup({ run }, repo);
 		await vi.advanceTimersByTimeAsync(10);
-		expect(log).toHaveBeenCalledWith(expect.stringContaining("db down"));
+		expect(log).toHaveBeenCalledWith(
+			"[worker] job=j slot=2026-12-16T10:00:00.000Z status=error error=db down",
+		);
 		await vi.advanceTimersByTimeAsync(1000);
 		expect(run).toHaveBeenCalledTimes(1);
 		await worker.stop();
@@ -187,11 +191,115 @@ describe("startWorker", () => {
 		const p = worker.stop(2000).then(() => {
 			done = true;
 		});
-		await vi.advanceTimersByTimeAsync(1999);
+		// a quarter of the grace (at most 2 s) is kept for the finish record after aborting
+		await vi.advanceTimersByTimeAsync(1499);
 		expect(done).toBe(false);
+		expect(signal.aborted).toBe(false);
 		await vi.advanceTimersByTimeAsync(2);
 		await p;
 		expect(done).toBe(true);
 		expect(signal.aborted).toBe(true);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("stop() records its abort as timeout and waits for the finish record", async () => {
+		const repo = makeRepo();
+		repo.finish.mockImplementation(() => new Promise((r) => setTimeout(() => r(true), 300)));
+		const run = vi.fn(() => new Promise<void>(() => {}));
+		const { log, worker } = setup({ run, timeoutMs: 60_000 }, repo);
+		await vi.advanceTimersByTimeAsync(10);
+		let done = false;
+		const p = worker.stop(10_000).then(() => {
+			done = true;
+		});
+		await vi.advanceTimersByTimeAsync(8000); // abort at 10 s - 2 s
+		expect(repo.finish).toHaveBeenCalledWith(
+			"j",
+			expect.any(String),
+			expect.objectContaining({ status: "timeout", error: "aborted by shutdown" }),
+		);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(300);
+		await p;
+		expect(done).toBe(true);
+		expect(log).toHaveBeenCalledWith(expect.stringMatching(/status=timeout ms=\d+$/));
+		// the job's 60 s timeout timer and stop's own timers are all cleared
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("stop() gives up on a finish record that never lands at graceMs", async () => {
+		const repo = makeRepo();
+		repo.finish.mockReturnValue(new Promise(() => {}));
+		const { worker } = setup({ run: () => new Promise<void>(() => {}), timeoutMs: 60_000 }, repo);
+		await vi.advanceTimersByTimeAsync(10);
+		let done = false;
+		const p = worker.stop(10_000).then(() => {
+			done = true;
+		});
+		await vi.advanceTimersByTimeAsync(9999);
+		expect(done).toBe(false);
+		await vi.advanceTimersByTimeAsync(1);
+		await p;
+		expect(done).toBe(true);
+		expect(vi.getTimerCount()).toBe(0);
+	});
+
+	it("skips a wake while a timed-out run that ignores its signal is still going", async () => {
+		let release!: () => void;
+		const run = vi
+			.fn()
+			.mockImplementationOnce(() => new Promise<void>((r) => (release = r)))
+			.mockResolvedValue(undefined);
+		const { repo, log, worker } = setup({ run, everyMs: 1000, timeoutMs: 500 });
+		await vi.advanceTimersByTimeAsync(501); // run 1 timed out, ignores its abort
+		expect(repo.finish).toHaveBeenCalledWith(
+			"j",
+			expect.any(String),
+			expect.objectContaining({ status: "timeout" }),
+		);
+		await vi.advanceTimersByTimeAsync(500); // wake at 10:00:01
+		expect(log).toHaveBeenCalledWith(
+			"[worker] job=j slot=2026-12-16T10:00:01.000Z status=skipped reason=previous-run-still-running",
+		);
+		expect(repo.claim).toHaveBeenCalledTimes(1);
+		expect(run).toHaveBeenCalledTimes(1);
+
+		release();
+		await vi.advanceTimersByTimeAsync(1000); // wake at 10:00:02 runs again
+		expect(repo.claim).toHaveBeenCalledTimes(2);
+		expect(run).toHaveBeenCalledTimes(2);
+		await worker.stop();
+	});
+
+	it("wakes on everyMs boundaries, so run time does not drift the schedule", async () => {
+		const starts: number[] = [];
+		const run = vi.fn(async () => {
+			starts.push(Date.now());
+			await new Promise((r) => setTimeout(r, 300));
+		});
+		const { worker } = setup({ run, everyMs: 1000, timeoutMs: 900 });
+		await vi.advanceTimersByTimeAsync(3500);
+		const t0 = new Date("2026-12-16T10:00:00.000Z").getTime();
+		expect(starts.map((t) => t - t0)).toEqual([0, 1000, 2000, 3000]);
+		const stopping = worker.stop(1000);
+		await vi.advanceTimersByTimeAsync(1000);
+		await stopping;
+	});
+
+	it("adds 0-30 s of jitter after the boundary", async () => {
+		const run = vi.fn().mockResolvedValue(undefined);
+		const randoms = [0, 0.5];
+		const worker = startWorker([{ name: "j", everyMs: 60_000, timeoutMs: 500, run }], {
+			repo: makeRepo(),
+			random: () => randoms.shift() ?? 0,
+			log: vi.fn(),
+		});
+		await vi.advanceTimersByTimeAsync(10);
+		expect(run).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(60_000 + 15_000 - 11); // just before 10:01:15
+		expect(run).toHaveBeenCalledTimes(1);
+		await vi.advanceTimersByTimeAsync(2);
+		expect(run).toHaveBeenCalledTimes(2);
+		await worker.stop();
 	});
 });
