@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { db } from "@/database/db";
 import { OrganizationRole } from "@/prisma";
+import { getLogRetention } from "@/services/log-retention/state";
 import { ProjectService } from "@/services/project.service";
 import {
 	getProjectUsageWithDailyStats,
@@ -225,14 +226,17 @@ export class ProjectController {
 		const { page, pageSize, fromDate, toDate, logLevel, promptId, source, query } =
 			ProjectLogsQuerySchema.parse(req.query);
 
-		const logs = await getProjectLogs(metadata.orgID, metadata.projID, page, pageSize, {
-			fromDate,
-			toDate,
-			logLevel: logLevel as LogLevel,
-			promptId,
-			source: source as SourceType,
-			query,
-		});
+		const [logs, retention] = await Promise.all([
+			getProjectLogs(metadata.orgID, metadata.projID, page, pageSize, {
+				fromDate,
+				toDate,
+				logLevel: logLevel as LogLevel,
+				promptId,
+				source: source as SourceType,
+				query,
+			}),
+			getLogRetention(),
+		]);
 
 		const promptNamesAll = await db.prompts.getPromptNames(metadata.projID);
 		const usedPromptIds = new Set(
@@ -244,6 +248,11 @@ export class ProjectController {
 
 		res.status(200).json({
 			...logs,
+			logs: logs.logs.map((log) => ({
+				...log,
+				content_expired: retention.isExpired(log.timestamp),
+			})),
+			retention: retention.view,
 			promptNames,
 		});
 	}
@@ -272,17 +281,20 @@ export class ProjectController {
 		const metadata = req.genumMeta.ids;
 		const { logId, timestamp } = LogDetailQuerySchema.parse(req.query);
 
-		const detail = await getLogDetail({
-			orgId: metadata.orgID,
-			projectId: metadata.projID,
-			logId,
-			timestamp,
-		});
+		const [detail, retention] = await Promise.all([
+			getLogDetail({
+				orgId: metadata.orgID,
+				projectId: metadata.projID,
+				logId,
+				timestamp,
+			}),
+			getLogRetention(),
+		]);
 
 		if (!detail) {
 			return res.status(404).json({ error: "Log not found" });
 		}
 
-		res.status(200).json(detail);
+		res.status(200).json({ ...detail, content_expired: retention.isExpired(timestamp) });
 	}
 }

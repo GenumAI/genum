@@ -134,6 +134,9 @@ export class WhereBuilder {
 	}
 
 	/**
+	 * Cannot match content expired by LOG_CONTENT_RETENTION_DAYS: an expired `in`/`out` reads
+	 * back as ''. The logs pages say so (LogRetentionNotice).
+	 *
 	 * Add text search in 'in' and 'out' fields (case-insensitive)
 	 * Uses positionCaseInsensitive function which is safe for parameterized queries
 	 */
