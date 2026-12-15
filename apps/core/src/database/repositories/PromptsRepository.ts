@@ -16,6 +16,14 @@ import {
 
 type ModelSettings = { languageModelId: number; languageModelConfig: Prisma.InputJsonValue };
 
+export type PromptOnModel = {
+	id: number;
+	name: string;
+	projectId: number;
+	organizationId: number;
+	modelIds: number[];
+};
+
 export class PromptsRepository {
 	private prisma: PrismaClient;
 	private systemRepository: SystemRepository;
@@ -598,6 +606,42 @@ export class PromptsRepository {
 			include: { project: { select: { organizationId: true } } },
 			orderBy: { id: "asc" },
 		});
+	}
+
+	/**
+	 * Each prompt whose draft or PRODUCTIVE (latest master) commit is on one of `modelIds`,
+	 * with which of them it is on (the draft's and/or the commit's, deduped). An older master
+	 * commit on the model does not count: it is history, and nothing runs it.
+	 */
+	public async getPromptsOnModelsByOrg(modelIds: number[]): Promise<PromptOnModel[]> {
+		if (modelIds.length === 0) return [];
+		const candidates = await this.getPromptsOnModels(modelIds);
+		if (candidates.length === 0) return [];
+		// `distinct` keeps the first row per branch in `orderBy` order: the latest master version.
+		const productive = await this.prisma.promptVersion.findMany({
+			where: { branch: { name: "master", promptId: { in: candidates.map((p) => p.id) } } },
+			orderBy: { id: "desc" },
+			distinct: ["branchId"],
+			select: { languageModelId: true, branch: { select: { promptId: true } } },
+		});
+		const commitModel = new Map(productive.map((v) => [v.branch.promptId, v.languageModelId]));
+		const wanted = new Set(modelIds);
+		const out: PromptOnModel[] = [];
+		for (const p of candidates) {
+			const on = new Set<number>();
+			if (wanted.has(p.languageModelId)) on.add(p.languageModelId);
+			const committed = commitModel.get(p.id);
+			if (committed !== undefined && wanted.has(committed)) on.add(committed);
+			if (on.size === 0) continue;
+			out.push({
+				id: p.id,
+				name: p.name,
+				projectId: p.projectId,
+				organizationId: p.project.organizationId,
+				modelIds: [...on],
+			});
+		}
+		return out;
 	}
 
 	/**

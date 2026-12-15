@@ -452,3 +452,73 @@ describe("PromptsRepository.getPromptsByIds", () => {
 		});
 	});
 });
+
+describe("PromptsRepository.getPromptsOnModelsByOrg", () => {
+	const make = (
+		superset: { id: number; name: string; projectId: number; languageModelId: number }[],
+		productive: { languageModelId: number; promptId: number }[],
+	) => {
+		const prisma = {
+			promptVersion: {
+				findMany: vi.fn().mockResolvedValue(
+					productive.map((v) => ({
+						languageModelId: v.languageModelId,
+						branch: { promptId: v.promptId },
+					})),
+				),
+			},
+		};
+		const repo = new PromptsRepository(
+			prisma as unknown as PrismaClient,
+			{} as unknown as SystemRepository,
+			{} as unknown as LanguageModelsRepository,
+		);
+		const getPromptsOnModels = vi.spyOn(repo, "getPromptsOnModels").mockResolvedValue(
+			superset.map((p) => ({
+				...p,
+				project: { organizationId: 4 },
+			})) as unknown as Awaited<ReturnType<PromptsRepository["getPromptsOnModels"]>>,
+		);
+		return { prisma, repo, getPromptsOnModels };
+	};
+
+	it("ignores a non-productive master commit", async () => {
+		// An old master commit on 5 put it in the superset; the productive one is on 9.
+		const { repo } = make(
+			[{ id: 1, name: "p1", projectId: 3, languageModelId: 9 }],
+			[{ promptId: 1, languageModelId: 9 }],
+		);
+		expect(await repo.getPromptsOnModelsByOrg([5])).toEqual([]);
+	});
+
+	it("lists draft and commit models", async () => {
+		const { repo, prisma } = make(
+			[{ id: 2, name: "p2", projectId: 3, languageModelId: 5 }],
+			[{ promptId: 2, languageModelId: 6 }],
+		);
+		expect(await repo.getPromptsOnModelsByOrg([5, 6])).toEqual([
+			{ id: 2, name: "p2", projectId: 3, organizationId: 4, modelIds: [5, 6] },
+		]);
+		expect(prisma.promptVersion.findMany).toHaveBeenCalledWith({
+			where: { branch: { name: "master", promptId: { in: [2] } } },
+			orderBy: { id: "desc" },
+			distinct: ["branchId"],
+			select: { languageModelId: true, branch: { select: { promptId: true } } },
+		});
+	});
+
+	it("dedupes a draft and commit on the same model", async () => {
+		const { repo } = make(
+			[{ id: 2, name: "p2", projectId: 3, languageModelId: 5 }],
+			[{ promptId: 2, languageModelId: 5 }],
+		);
+		expect((await repo.getPromptsOnModelsByOrg([5]))[0].modelIds).toEqual([5]);
+	});
+
+	it("no query for no models", async () => {
+		const { repo, prisma, getPromptsOnModels } = make([], []);
+		expect(await repo.getPromptsOnModelsByOrg([])).toEqual([]);
+		expect(getPromptsOnModels).not.toHaveBeenCalled();
+		expect(prisma.promptVersion.findMany).not.toHaveBeenCalled();
+	});
+});
