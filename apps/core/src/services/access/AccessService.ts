@@ -3,6 +3,7 @@ import { db } from "@/database/db";
 import { isCloudInstance } from "@/utils/env";
 import { HttpError } from "@/utils/errors";
 import { KeyOwner } from "@/services/logger/types";
+import { noticeQuotaInBackground } from "@/services/quota/send";
 
 /**
  * No usable provider key exists for a run. Carries whose key was missing so the failure
@@ -91,7 +92,10 @@ export async function getApiKeyByQuota(quota: OrganizationQuota, orgId: number, 
 			};
 		}
 
-		// Quota spent - the organization runs on its own key from here on.
+		// Quota spent - the organization runs on its own key from here on. No charge follows
+		// a 0 balance, so this is where an undelivered 100% notice is retried; before the key
+		// lookup, which throws when the organization has no key of its own.
+		noticeQuotaInBackground({ ...quota });
 		const userApiKey = await db.providerKeys.getOrganizationApiKey(orgId, vendor);
 		if (!userApiKey?.key) {
 			throw new ProviderKeyMissingError(`User API key not found for ${vendor}`, KeyOwner.org);

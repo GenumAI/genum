@@ -17,6 +17,8 @@ vi.mock("@/database/db", () => ({
 	},
 }));
 
+vi.mock("@/services/quota/send", () => ({ noticeQuotaInBackground: vi.fn() }));
+
 vi.mock("@/services/access/AccessService", async (importOriginal) => ({
 	...(await importOriginal<typeof import("@/services/access/AccessService")>()),
 	getApiKeyByQuota: vi.fn(),
@@ -39,6 +41,7 @@ import OpenAI from "openai";
 import { getApiKeyByQuota, ProviderKeyMissingError } from "@/services/access/AccessService";
 import { logUsage } from "@/services/logger/logger";
 import { generateOpenAI } from "@/ai/providers";
+import { noticeQuotaInBackground } from "@/services/quota/send";
 import { callPromptModel, runPrompt } from "./run";
 import type { runPromptParams } from "./types";
 import { KeyOwner, SourceType } from "@/services/logger";
@@ -475,5 +478,64 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 			// 272_000/1e6 * 0.1 + 1_000/1e6 * 0.5
 			expect(charged).toBeCloseTo(0.0277, 8);
 		});
+	});
+});
+
+describe("runPrompt quota notice", () => {
+	const charge = {
+		organizationId: 1,
+		previousBalance: 1.2,
+		balance: 0.7,
+		grantedAmount: 5,
+		grantedAt: new Date("2026-12-19T09:00:00.000Z"),
+		notifiedLevel: 0,
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		vi.mocked(db.organization.getQuotaByOrgId).mockResolvedValue({ id: 1 } as never);
+		vi.mocked(db.organization.chargeQuota).mockResolvedValue(charge);
+		vi.mocked(db.languageModels.isModelDisabled).mockResolvedValue(false as never);
+		vi.mocked(db.languageModels.getModelById).mockResolvedValue({
+			id: 3,
+			name: "gpt-4o",
+			vendor: "OPENAI",
+			promptPrice: 1,
+			completionPrice: 2,
+			apiKeyId: null,
+		} as never);
+		vi.mocked(db.placeholders.getPlaceholdersByPromptID).mockResolvedValue([] as never);
+		vi.mocked(generateOpenAI).mockResolvedValue(completion() as never);
+	});
+
+	it("a slow notice does not hold the run", async () => {
+		vi.mocked(getApiKeyByQuota).mockResolvedValue({
+			apiKey: { key: "sk-test" },
+			quotaUsed: true,
+			keyOwner: "genum",
+		} as never);
+		// Typed `void`, but a caller that awaited it would hang here.
+		vi.mocked(noticeQuotaInBackground).mockImplementation(
+			() => new Promise<never>(() => {}) as never,
+		);
+
+		const run = await runPrompt(params());
+
+		expect(run.answer).toBe("the answer");
+		expect(noticeQuotaInBackground).toHaveBeenCalledTimes(1);
+		expect(noticeQuotaInBackground).toHaveBeenCalledWith(charge);
+	});
+
+	it("sends nothing for a run that did not use the quota", async () => {
+		vi.mocked(getApiKeyByQuota).mockResolvedValue({
+			apiKey: { key: "sk-own" },
+			quotaUsed: false,
+			keyOwner: "org",
+		} as never);
+
+		await runPrompt(params());
+
+		expect(db.organization.chargeQuota).not.toHaveBeenCalled();
+		expect(noticeQuotaInBackground).not.toHaveBeenCalled();
 	});
 });

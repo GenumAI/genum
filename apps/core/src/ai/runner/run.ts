@@ -33,6 +33,7 @@ import { ZERO_USAGE } from "@/services/logger/usage";
 import { classifyProviderError } from "../providers/errors";
 import { captureSentryException } from "@/services/sentry/init";
 import { HttpError } from "@/utils/errors";
+import { noticeQuotaInBackground } from "@/services/quota/send";
 
 let systemPromptsConfig: SystemPrompt;
 
@@ -327,7 +328,11 @@ export async function runPrompt(data: runPromptParams) {
 		);
 
 		if (quotaUsed) {
-			await db.organization.chargeQuota(data.userOrgId, cost.total);
+			const charge = await db.organization.chargeQuota(data.userOrgId, cost.total);
+			// Not awaited: the quota notice must never slow or fail a run. The spent branch of
+			// getApiKeyByQuota calls it too, because no charge follows a 0 balance, so a 100%
+			// notice that failed here is retried by the next run attempt instead.
+			noticeQuotaInBackground(charge);
 		}
 
 		const usage: LogDocument = {
