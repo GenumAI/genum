@@ -11,11 +11,20 @@ import type { LifecycleModel } from "./notices";
 
 export const OPERATOR_LEAD_DAYS = 7;
 
+/**
+ * A week out, or the day after: the reminder is one stateless post a day, so a day-7 run that
+ * failed or never ran is caught up on day 6 at the cost of, at most, a second post.
+ */
+function isLeadDay(m: LifecycleModel): boolean {
+	return (
+		m.status === "deprecated" &&
+		(m.daysLeft === OPERATOR_LEAD_DAYS || m.daysLeft === OPERATOR_LEAD_DAYS - 1)
+	);
+}
+
 /** The models the operator may be owed a reminder about today, before counting prompts. */
 export function operatorModels(models: LifecycleModel[]): LifecycleModel[] {
-	return models.filter(
-		(m) => (m.status === "deprecated" && m.daysLeft === OPERATOR_LEAD_DAYS) || m.daysLeft <= 0,
-	);
+	return models.filter((m) => isLeadDay(m) || m.daysLeft <= 0);
 }
 
 export function buildOperatorReminder(
@@ -37,11 +46,11 @@ export function buildOperatorReminder(
 			if (promptCount === 0) continue;
 			event = "shut_down";
 			message = `${model.displayName} shut down on ${model.date}. ${promptCount} prompts still on it.`;
-		} else if (model.status === "deprecated" && model.daysLeft === OPERATOR_LEAD_DAYS) {
+		} else if (isLeadDay(model)) {
 			// Even with no prompts: the registry still lists it, and .retired(...) has to ship.
 			event = "retiring";
 			message =
-				`${model.displayName} shuts down in ${OPERATOR_LEAD_DAYS} days. ` +
+				`${model.displayName} shuts down in ${model.daysLeft} days. ` +
 				`${promptCount} prompts in ${organizationCount} organizations are on it. ` +
 				"Ship .retired(...) with a replacement.";
 		} else {

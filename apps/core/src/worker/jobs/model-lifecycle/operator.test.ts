@@ -52,9 +52,16 @@ describe("operator reminder", () => {
 		expect(entry).toMatchObject({ event: "retiring", promptCount: 0, organizationCount: 0 });
 	});
 
-	it("no reminder at 8 or 6 days", () => {
-		expect(operatorModels([gptA({ daysLeft: 8 }), gptA({ daysLeft: 6 })])).toEqual([]);
+	it("reminds at 7 days, and at 6 as grace for a missed day; not at 8 or 5", () => {
+		expect(operatorModels([gptA({ daysLeft: 8 }), gptA({ daysLeft: 5 })])).toEqual([]);
 		expect(operatorModels([gptA({ daysLeft: 7 })])).toHaveLength(1);
+		expect(operatorModels([gptA({ daysLeft: 6 })])).toHaveLength(1);
+		const [entry] = buildOperatorReminder([gptA({ daysLeft: 6 })], [prompt(1, 4)]);
+		expect(entry).toMatchObject({ event: "retiring", daysLeft: 6 });
+		expect(entry.message).toBe(
+			"GPT-A shuts down in 6 days. 1 prompts in 1 organizations are on it. Ship .retired(...) with a replacement.",
+		);
+		expect(buildOperatorReminder([gptA({ daysLeft: 5 })], [prompt(1, 4)])).toEqual([]);
 	});
 
 	it("daily after the date while prompts remain", () => {
