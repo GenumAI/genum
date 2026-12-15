@@ -111,19 +111,34 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 			// the Genum incident already open and is suppressed in the same run.
 			for (const o of observations) if (o.key.scope !== "org") await record(o);
 
+			/**
+			 * Org keys still failing but suppressed this run. Their incident stays open and is
+			 * kept current, never opened, and Phase B owes it nothing: no opened, reminder,
+			 * resolved or drop while suppressed. Once the org stops qualifying it leaves this
+			 * set and resolves the normal way, 30 quiet minutes after its last error.
+			 */
+			const suppressed = new Set<string>();
+
 			for (const o of observations) {
 				if (o.key.scope !== "org") continue;
 				const reason = await suppression(o);
-				if (reason) {
-					if (o.qualifies) {
-						log(
-							`[worker] failure-alerts suppressed org=${o.key.organizationId} vendor=${o.key.vendor} kind=${o.key.kind} (${reason})`,
-						);
+				if (reason && o.qualifies) {
+					log(
+						`[worker] failure-alerts suppressed org=${o.key.organizationId} vendor=${o.key.vendor} kind=${o.key.kind} (${reason})`,
+					);
+					const id = keyId(o.key);
+					suppressed.add(id);
+					seen.set(id, o);
+					const existing = open.get(id);
+					if (existing) {
+						const lastErrorAt = o.lastErrorAt ?? at;
+						await db.alertIncidents.extend(existing.id, lastErrorAt, o.errors);
+						existing.lastErrorAt = lastErrorAt;
+						existing.errorCount = o.errors;
 					}
-					await record({ ...o, qualifies: false });
-				} else {
-					await record(o);
+					continue;
 				}
+				await record(o);
 			}
 
 			// ---- Phase B: tell whoever is owed an event ------------------------------------
@@ -132,6 +147,7 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 			let dropped = 0;
 
 			for (const [id, incident] of open) {
+				if (suppressed.has(id)) continue;
 				const o = seen.get(id);
 				const pending = pendingEvent(
 					incident,

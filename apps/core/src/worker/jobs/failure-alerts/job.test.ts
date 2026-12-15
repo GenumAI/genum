@@ -364,4 +364,67 @@ describe("failure-alerts job", () => {
 		expect(deliver).not.toHaveBeenCalled();
 	});
 
+	describe("while suppressed", () => {
+		const stillFailing = { lastErrorAt: ago(40 * MIN) };
+		const genumOpen = incidentRow({
+			id: 12,
+			...genumKey,
+			notifyCount: 1,
+			lastNotifiedAt: NOW,
+			lastErrorAt: ago(MIN),
+		});
+		const billing = group({ kind: "provider_billing" });
+
+		it.each([
+			[1, "resolved"],
+			[0, "opened"],
+		])(
+			"keeps an org incident (notifyCount %i) open and silent under a Genum incident: no %s",
+			async (notifyCount) => {
+				incidents.listOpen.mockResolvedValue([
+					incidentRow({ kind: "provider_billing", notifyCount, ...stillFailing }),
+					genumOpen,
+				]);
+				await run(makeJob([billing]));
+
+				expect(incidents.extend).toHaveBeenCalledWith(11, ago(MIN), 6);
+				expect(incidents.open).not.toHaveBeenCalled();
+				expect(incidents.close).not.toHaveBeenCalled();
+				expect(deliver).not.toHaveBeenCalled();
+				expect(incidents.recordNotified).not.toHaveBeenCalled();
+			},
+		);
+
+		it.each([
+			[1, "resolved"],
+			[0, "opened"],
+		])(
+			"keeps an org incident (notifyCount %i) open and silent under the quota notice: no %s",
+			async (notifyCount) => {
+				incidents.listOpen.mockResolvedValue([
+					incidentRow({ kind: "no_provider_key", notifyCount, ...stillFailing }),
+				]);
+				const fullQuotaNoticeActive = vi.fn(async () => true);
+				await run(makeJob([group({ kind: "no_provider_key" })], { fullQuotaNoticeActive }));
+
+				expect(incidents.extend).toHaveBeenCalledWith(11, ago(MIN), 6);
+				expect(incidents.open).not.toHaveBeenCalled();
+				expect(incidents.close).not.toHaveBeenCalled();
+				expect(deliver).not.toHaveBeenCalled();
+				expect(incidents.recordNotified).not.toHaveBeenCalled();
+			},
+		);
+
+		it("resolves normally once the suppressed org stops qualifying", async () => {
+			incidents.listOpen.mockResolvedValue([
+				incidentRow({ kind: "provider_billing", notifyCount: 1, ...stillFailing }),
+				genumOpen,
+			]);
+			await run(makeJob([group({ kind: "provider_billing", errors: 1, successes: 20 })]));
+
+			expect(incidents.extend).not.toHaveBeenCalled();
+			expect(delivered()).toMatchObject({ alertId: "11-2", event: "resolved" });
+		});
+	});
+
 });
