@@ -3,6 +3,19 @@ import type { Prisma } from "@/prisma";
 import type { OrganizationUpdateType } from "@/services/validate";
 import { NEW_PERSONAL_ORG_QUOTA_USD, NEW_SHARED_ORG_QUOTA_USD } from "@/constants/quota";
 
+/** One charge: the balance before and after, and the grant it was taken from. */
+export type QuotaCharge = {
+	organizationId: number;
+	previousBalance: number;
+	balance: number;
+	grantedAmount: number;
+	grantedAt: Date;
+	notifiedLevel: number;
+};
+
+/** How long a 100% quota notice silences the organization's `no_provider_key` failure alerts. */
+export const FULL_QUOTA_SUPPRESS_MS = 7 * 86_400_000;
+
 export class OrganizationRepository {
 	private prisma: PrismaClient;
 
@@ -365,24 +378,72 @@ export class OrganizationRepository {
 		});
 	}
 
-	public async chargeQuota(orgId: number, amount: number) {
-		const quota = await this.getQuotaByOrgId(orgId);
+	/**
+	 * Take `amount` USD off an organization's quota (down to 0) in one statement, and return
+	 * the balance before and after with the grant it was charged against. The CTE locks the
+	 * row, so concurrent charges queue on it and none is lost; `prev` is the row as locked,
+	 * which is the old balance on Postgres 17 (no `RETURNING OLD`). `updatedAt` is set here
+	 * because `@updatedAt` is applied by the Prisma client, which raw SQL bypasses.
+	 *
+	 * Null when there is no quota row, or when `amount` is not a finite positive number: no
+	 * query then, since `'NaN' > x` is true in Postgres and the top-up trigger would take a
+	 * NaN balance for a new grant.
+	 */
+	public async chargeQuota(orgId: number, amount: number): Promise<QuotaCharge | null> {
+		if (!Number.isFinite(amount) || amount <= 0) return null;
 
-		let newAmount = quota.balance - amount;
-		if (newAmount < 0) {
-			newAmount = 0;
+		const rows = await this.prisma.$queryRaw<QuotaCharge[]>`
+			WITH prev AS (
+				SELECT "id", "balance" FROM "OrganizationQuota"
+				WHERE "organizationId" = ${orgId}
+				FOR UPDATE
+			)
+			UPDATE "OrganizationQuota" q
+			SET "balance" = GREATEST(prev."balance" - ${amount}, 0),
+				"updatedAt" = (now() AT TIME ZONE 'UTC')
+			FROM prev
+			WHERE q."id" = prev."id"
+			RETURNING q."organizationId", prev."balance" AS "previousBalance", q."balance",
+				q."grantedAmount", q."grantedAt", q."notifiedLevel"`;
+
+		const charge = rows[0] ?? null;
+		if (charge) {
+			console.log(
+				`Charging ${amount} to org ${orgId}. Balance: ${charge.previousBalance} -> ${charge.balance}`,
+			);
 		}
+		return charge;
+	}
 
-		console.log(`Charging ${amount} to org ${orgId}. New balance: ${newAmount}`);
-
-		return await this.prisma.organizationQuota.update({
-			where: {
-				organizationId: orgId,
-			},
-			data: {
-				balance: newAmount,
-			},
+	/**
+	 * Record that the `level` quota notice for the grant made at `grantedAt` was sent. Matches
+	 * only while the level is lower and the grant is still that one, so it never lowers the
+	 * level and never stamps a grant made after the charge. True iff a row was updated.
+	 */
+	public async recordQuotaNotice(
+		orgId: number,
+		level: 80 | 100,
+		grantedAt: Date,
+		at: Date,
+	): Promise<boolean> {
+		const { count } = await this.prisma.organizationQuota.updateMany({
+			where: { organizationId: orgId, notifiedLevel: { lt: level }, grantedAt },
+			data: { notifiedLevel: level, notifiedAt: at },
 		});
+		return count === 1;
+	}
+
+	/** True while the organization's 100% quota notice is less than 7 days old. */
+	public async isFullQuotaNoticeActive(orgId: number, now: Date): Promise<boolean> {
+		const quota = await this.prisma.organizationQuota.findUnique({
+			where: { organizationId: orgId },
+			select: { notifiedLevel: true, notifiedAt: true },
+		});
+		return (
+			quota?.notifiedLevel === 100 &&
+			quota.notifiedAt !== null &&
+			now.getTime() - quota.notifiedAt.getTime() < FULL_QUOTA_SUPPRESS_MS
+		);
 	}
 
 	public async deleteExpiredInvites() {

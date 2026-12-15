@@ -1,9 +1,25 @@
+import { db } from "@/database/db";
 import type { Job } from "../types";
 import { expiredInvites } from "./expired-invites";
-import { createFailureAlertsJob } from "./failure-alerts";
+import { createFailureAlertsJob, type FailureAlertsDeps } from "./failure-alerts";
 import { createModelLifecycleJob } from "./model-lifecycle";
 
-// A closure over `jobs`, so the watcher sees the final list, itself included.
-const failureAlerts = createFailureAlertsJob({ watched: () => jobs });
+/**
+ * The registered jobs. `failureAlerts` overrides the failure-alerts deps, for the wiring test.
+ * The watcher reads the list through a closure, so it sees the final list, itself included.
+ */
+export function buildJobs(failureAlerts: Partial<Omit<FailureAlertsDeps, "watched">> = {}): Job[] {
+	const list: Job[] = [
+		expiredInvites,
+		createFailureAlertsJob({
+			watched: () => list,
+			fullQuotaNoticeActive: (orgId, now) =>
+				db.organization.isFullQuotaNoticeActive(orgId, now),
+			...failureAlerts,
+		}),
+		createModelLifecycleJob(),
+	];
+	return list;
+}
 
-export const jobs: Job[] = [expiredInvites, failureAlerts, createModelLifecycleJob()];
+export const jobs: Job[] = buildJobs();
