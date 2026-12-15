@@ -180,6 +180,7 @@ Single `.env` at repo root. Key variables:
 | `DEEPSEEK_KEY` | no | — | Enables DeepSeek |
 | `INSTANCE_TYPE` | no | `local` | `local` or `cloud` |
 | `AUTH0_*` | cloud only | — | Auth0 config for cloud mode |
+| `WORKER_MODE` | no | `inline` | `inline` runs the background jobs (`src/worker/`) inside core; `off` disables them |
 
 Full schema with validation: `apps/core/src/env.ts`.
 

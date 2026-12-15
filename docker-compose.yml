@@ -3,6 +3,9 @@ services:
   core:
     image: genum/core:latest
     container_name: genum-core
+    # core drains requests and a running job for up to 10 s on SIGTERM; Docker's default
+    # stop timeout is also 10 s, so give it headroom before the SIGKILL
+    stop_grace_period: 15s
     ports:
       - "${CORE_PORT:-3010}:3010"
     restart: unless-stopped

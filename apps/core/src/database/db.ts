@@ -12,6 +12,7 @@ import { ErasureRepository } from "./repositories/ErasureRepository";
 import { LanguageModelsRepository } from "./repositories/LanguageModelsRepository";
 import { ProviderKeysRepository } from "./repositories/ProviderKeysRepository";
 import { PromptChatsRepository } from "./repositories/PromptChatsRepository";
+import { WorkerJobsRepository } from "./repositories/WorkerJobsRepository";
 
 /**
  * centralized access to database repositories
@@ -39,6 +40,7 @@ class Database {
 	public readonly languageModels: LanguageModelsRepository;
 	public readonly providerKeys: ProviderKeysRepository;
 	public readonly promptChats: PromptChatsRepository;
+	public readonly workerJobs: WorkerJobsRepository;
 
 	constructor() {
 		// all repositories use the same PrismaClient (singleton)
@@ -56,6 +58,7 @@ class Database {
 		this.erasure = new ErasureRepository(prisma, this.system);
 		this.providerKeys = new ProviderKeysRepository(prisma);
 		this.promptChats = new PromptChatsRepository(prisma);
+		this.workerJobs = new WorkerJobsRepository(prisma);
 	}
 }
 

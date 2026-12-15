@@ -8,6 +8,7 @@ const EnvSchema = z.object({
 	NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
 	CORE_PORT: z.coerce.number().int().positive(),
 	INSTANCE_TYPE: z.enum(["local", "cloud"]).default("local"),
+	WORKER_MODE: z.enum(["inline", "off"]).default("inline"),
 	AUTH_BCRYPT_ROUNDS: z.coerce.number().int().positive().default(10),
 	// Rate limiting
 	//

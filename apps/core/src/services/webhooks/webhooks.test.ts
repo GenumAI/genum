@@ -63,3 +63,28 @@ describe("accountClosureNotice", () => {
 		expect(axiosMock.post).not.toHaveBeenCalled();
 	});
 });
+
+describe("send timeout and signal", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+		mockEnv.WEBHOOK_URL = "https://hooks.example.com/genum";
+		axiosMock.post.mockResolvedValue({ data: {} });
+	});
+
+	it("posts with a 10 s timeout and the caller's signal", async () => {
+		const { signal } = new AbortController();
+		await webhooks.sendEmail("a@example.com", "https://x", "Org", { signal });
+
+		const options = axiosMock.post.mock.calls[0][2];
+		expect(options.timeout).toBe(10_000);
+		expect(options.signal).toBe(signal);
+	});
+
+	it("still times out when no signal is given", async () => {
+		await webhooks.sendEmail("a@example.com", "https://x", "Org");
+
+		const options = axiosMock.post.mock.calls[0][2];
+		expect(options.timeout).toBe(10_000);
+		expect(options.signal).toBeUndefined();
+	});
+});
