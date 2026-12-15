@@ -213,7 +213,7 @@ describe("migrateRetiredModelPrompts", () => {
 		);
 	});
 
-	it("keeps the author's output cap and starts reasoning low", async () => {
+	it("drops the temperature and an output cap the target does not declare, and starts reasoning at none", async () => {
 		const config = { max_tokens: 100000, temperature: 0.2 };
 		const db = makeDb([{ id: 20, languageModelId: 7, languageModelConfig: config }], {});
 
@@ -332,15 +332,16 @@ describe("migrateRetiredModelPrompts", () => {
 	});
 
 	it("asks once whether a target is enabled when draft and commit share it", async () => {
-		const db = makeDb([{ id: 32, languageModelId: 1, languageModelConfig: {} }], {
-			32: commit(1),
+		// Draft on gpt-5 and commit on gpt-5-pro both move to gpt-6.2-sol.
+		const db = makeDb([{ id: 32, languageModelId: 3, languageModelConfig: {} }], {
+			32: commit(8),
 		});
 
 		await migrateRetiredModelPrompts(db as unknown as Database, 7);
 
 		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledTimes(1);
-		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(1, 2);
-		expect(moveCalls(db)).toHaveLength(1);
+		expect(db.languageModels.isModelAvailableForOrg).toHaveBeenCalledWith(1, 4);
+		expect(moveCalls(db)).toHaveLength(2);
 	});
 
 	// The testcase count is only a hint printed after the write: failing it must not report the

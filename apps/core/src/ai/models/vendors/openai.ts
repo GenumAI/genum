@@ -134,6 +134,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 
 	model("o3-pro", AiVendor.OPENAI)
 		// Priced above GPT-6.2 Sol ($20/$80 against $2/$10); that is the successor OpenAI names.
+		// OpenAI names it in `reasoning.mode: pro`, which Genum does not expose.
 		.retired("2026-12-11", "gpt-6.2-sol", { allowDowngrade: true })
 		.displayName("o3 pro")
 		.description(
@@ -216,6 +217,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 
 	model("gpt-5-pro", AiVendor.OPENAI)
 		// Priced above GPT-6.2 Sol ($15/$120 against $2/$10); that is the successor OpenAI names.
+		// OpenAI names it in `reasoning.mode: pro`, which Genum does not expose.
 		.retired("2026-12-11", "gpt-6.2-sol", { allowDowngrade: true })
 		.displayName("GPT-5 pro")
 		.description(
