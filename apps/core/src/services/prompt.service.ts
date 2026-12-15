@@ -22,8 +22,7 @@ export type ProductivePrompt = {
 };
 
 export type ResolvePromptModelOverrideResult =
-	| { ok: true; override: NewPromptModelOverride | null }
-	| { ok: false; error: string };
+	{ ok: true; override: NewPromptModelOverride | null } | { ok: false; error: string };
 
 export class PromptService {
 	private readonly modelConfigService: ModelConfigService;
