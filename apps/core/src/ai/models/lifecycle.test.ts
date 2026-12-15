@@ -34,20 +34,20 @@ describe("model lifecycle", () => {
 	});
 
 	it("is null for a model that is not retired", () => {
-		expect(retiredModelMessage({ vendor: AiVendor.ANTHROPIC, name: "claude-sonnet-4-5" })).toBe(
+		expect(retiredModelMessage({ vendor: AiVendor.OPENAI, name: "gpt-4o" })).toBe(
 			null,
 		);
 	});
 
 	it("adds the lifecycle to a listed model", () => {
-		const row = { id: 1, vendor: AiVendor.ANTHROPIC, name: "claude-sonnet-4-5" };
+		const row = { id: 1, vendor: AiVendor.OPENAI, name: "gpt-4o" };
 		expect(withLifecycle(row)).toEqual({
 			...row,
 			lifecycle: {
 				status: "deprecated",
-				retiresOn: "2026-11-30",
-				replacement: "claude-sonnet-4-6",
-				replacementDisplayName: "Claude Sonnet 4.6",
+				retiresOn: "2027-01-14",
+				replacement: "gpt-6.1-terra",
+				replacementDisplayName: "GPT-6.1 Terra",
 			},
 		});
 		expect(withLifecycle({ vendor: AiVendor.OPENAI, name: "gpt-5.5" }).lifecycle).toBe(null);
@@ -61,6 +61,7 @@ describe("model lifecycle", () => {
 		expect(retired.sort()).toEqual([
 			"claude-3-7-sonnet-latest",
 			"claude-sonnet-4-0",
+			"claude-sonnet-4-5",
 			"gemini-2.0-flash",
 			"gemini-2.0-flash-lite",
 			"gemini-3-pro-preview",
