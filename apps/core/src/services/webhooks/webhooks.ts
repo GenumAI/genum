@@ -1,5 +1,30 @@
 import { env } from "@/env";
 import axios from "axios";
+import type { ErrorKind } from "@/services/logger";
+
+/** An `ErrorKind`, or `worker_late` for the worker watching its own jobs. */
+export type AlertKind = ErrorKind | "worker_late";
+
+/**
+ * One failure-alert event. `alertId` is `<incidentId>-<n>` and is resent unchanged after a
+ * failed delivery or a crash between post and write, so the consumer must drop a repeat.
+ */
+export type OrgAlertData = {
+	alertId: string;
+	event: "opened" | "reminder" | "resolved";
+	scope: "org" | "genum" | "system";
+	organization?: { id: number; name: string };
+	recipients: string[];
+	vendor: string;
+	kind: AlertKind;
+	firstSeenAt: string;
+	lastErrorAt: string;
+	errorCount: number;
+	successCount: number;
+	prompts: { id: number; name: string; projectId: number }[];
+	sample: string;
+	stage: string;
+};
 
 type WebhookPayload =
 	| {
@@ -21,6 +46,7 @@ type WebhookPayload =
 			type: "accountClosureNotice";
 			data: { to: string; stage: string };
 	  }
+	| { type: "orgAlert"; data: OrgAlertData }
 	| {
 			type: "postRegister";
 			data: {
@@ -34,7 +60,7 @@ type WebhookPayload =
 			};
 	  };
 
-type SendOpts = { signal?: AbortSignal };
+export type SendOpts = { signal?: AbortSignal };
 
 const WEBHOOK_TIMEOUT_MS = 10_000;
 
@@ -99,6 +125,24 @@ async function accountClosureNotice(
 	}
 }
 
+/**
+ * Post one failure-alert event and report whether it was delivered. The job writes incident
+ * state only on `true`, so a `false` is retried on its next run under the same `alertId`.
+ */
+async function orgAlert(data: OrgAlertData, opts?: SendOpts): Promise<boolean> {
+	// The spec requires that an unset WEBHOOK_URL never reads as "sent": `send` returns
+	// silently there, and reporting that as delivered would mark every alert of a
+	// self-hosted instance as handled while nobody was told.
+	if (!env.WEBHOOK_URL) return false;
+	try {
+		await send({ type: "orgAlert", data }, opts);
+		return true;
+	} catch (error) {
+		console.error("orgAlert failed:", error);
+		return false;
+	}
+}
+
 async function postRegister(
 	user: {
 		id: number;
@@ -130,4 +174,5 @@ export const webhooks = {
 	sendFeedback,
 	postRegister,
 	accountClosureNotice,
+	orgAlert,
 };
