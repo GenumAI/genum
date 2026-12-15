@@ -309,8 +309,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 
 	// GPT-6: prompts over 272K input tokens bill at 2x input and cache rates and 1.5x output for
 	// the full request (OpenAI's model pages); the listed prices are the short-context ones and
-	// `longContextPricing` applies the multipliers. Verbosity is not
-	// documented for GPT-6, so none is declared.
+	// `longContextPricing` applies the multipliers. Verbosity is not documented for GPT-6, so
+	// none is declared.
 	model("gpt-6-astra", AiVendor.OPENAI)
 		.displayName("GPT-6 Astra")
 		.description("OpenAI's flagship model and its recommended starting point.")

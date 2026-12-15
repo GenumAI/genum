@@ -247,8 +247,9 @@ export async function runPrompt(data: runPromptParams) {
 
 		const cost = calculateCost(
 			completion.tokens,
-			// Most models bill at the price stored on the model; some (DeepSeek) vary it by
-			// time of day, so resolve the effective price at the moment the run is billed.
+			// Most models bill at the price stored on the model; some vary it by billing time
+			// (DeepSeek) or by prompt length (long-context tiers), so resolve the effective
+			// price for this run's prompt at the moment it is billed.
 			getEffectivePrices(model, {
 				at: new Date(),
 				inputTokens: completion.tokens.prompt,

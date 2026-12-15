@@ -215,4 +215,54 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 
 		expect(run.answer).toBe("the answer");
 	});
+
+	// The price a run is charged depends on the prompt length the provider reports, so a
+	// regression that priced the wrong token count would otherwise pass unnoticed.
+	describe("long-context pricing", () => {
+		function useLuna(prompt: number) {
+			vi.mocked(db.languageModels.getModelById).mockResolvedValue({
+				id: 3,
+				name: "gpt-6-luna",
+				vendor: "OPENAI",
+				promptPrice: 0.1,
+				completionPrice: 0.5,
+				apiKeyId: null,
+			} as never);
+			vi.mocked(generateOpenAI).mockResolvedValue(
+				completion({
+					tokens: {
+						prompt,
+						completion: 1_000,
+						total: prompt + 1_000,
+						cacheRead: 0,
+						cacheWrite: 0,
+						reasoning: 0,
+					},
+				}) as never,
+			);
+		}
+
+		it("charges quota at the long-context rate above 272,000 prompt tokens", async () => {
+			useLuna(300_000);
+
+			await runPrompt(params());
+
+			expect(db.organization.chargeQuota).toHaveBeenCalledTimes(1);
+			const [orgId, charged] = vi.mocked(db.organization.chargeQuota).mock.calls[0];
+			expect(orgId).toBe(1);
+			// 300_000/1e6 * 0.2 + 1_000/1e6 * 0.75
+			expect(charged).toBeCloseTo(0.06075, 8);
+		});
+
+		it("charges the base rate at exactly 272,000 prompt tokens", async () => {
+			useLuna(272_000);
+
+			await runPrompt(params());
+
+			const [orgId, charged] = vi.mocked(db.organization.chargeQuota).mock.calls[0];
+			expect(orgId).toBe(1);
+			// 272_000/1e6 * 0.1 + 1_000/1e6 * 0.5
+			expect(charged).toBeCloseTo(0.0277, 8);
+		});
+	});
 });
