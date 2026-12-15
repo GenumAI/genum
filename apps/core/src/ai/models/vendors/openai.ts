@@ -98,7 +98,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3-pro", AiVendor.OPENAI)
-		.retired("2026-12-11", "gpt-6.1-sol")
+		// Lower tier; accepted when the vendor retired it (v1.13.3).
+		.retired("2026-12-11", "gpt-6.1-sol", { allowDowngrade: true })
 		.displayName("o3 pro")
 		.description(
 			"o3 pro is a more powerful version of o3. It is optimized for complex tasks and problem solving.",
@@ -111,7 +112,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3-mini", AiVendor.OPENAI)
-		.retired("2026-10-23", "gpt-6-luna")
+		// Lower tier; accepted when the vendor retired it (v1.13.3).
+		.retired("2026-10-23", "gpt-6-luna", { allowDowngrade: true })
 		.displayName("o3 mini")
 		.description(
 			"o3 mini is a smaller version of o3. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -124,7 +126,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o4-mini", AiVendor.OPENAI)
-		.retired("2026-10-23", "gpt-6-luna")
+		// Lower tier; accepted when the vendor retired it (v1.13.3).
+		.retired("2026-10-23", "gpt-6-luna", { allowDowngrade: true })
 		.displayName("o4 mini")
 		.description(
 			"o4 mini is a smaller version of o4. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -151,7 +154,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-mini", AiVendor.OPENAI)
-		.retired("2026-12-11", "gpt-6-luna")
+		// Lower tier; accepted when the vendor retired it (v1.13.3).
+		.retired("2026-12-11", "gpt-6-luna", { allowDowngrade: true })
 		.displayName("GPT-5 mini")
 		.description(
 			"GPT-5 mini is a smaller version of GPT-5. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -179,13 +183,16 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-pro", AiVendor.OPENAI)
-		.retired("2026-12-11", "gpt-6.1-sol")
+		// Lower tier; accepted when the vendor retired it (v1.13.3).
+		.retired("2026-12-11", "gpt-6.1-sol", { allowDowngrade: true })
 		.displayName("GPT-5 pro")
 		.description(
 			"GPT-5 pro is a more powerful version of GPT-5. It is optimized for complex tasks and problem solving.",
 		)
 		.pricing({ prompt: 15, completion: 120 })
 		.limits(400_000, 272_000)
+		// GPT-5 pro reasons at high effort only; without this a move would start it at "low".
+		.reasoningEffort(["high"], "high")
 		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
 		.tools()
 		.build(),
