@@ -43,6 +43,11 @@ const EnvSchema = z.object({
 	// of the instance they just created.
 	ADMIN_EMAIL: emailSchema.optional().default("admin@admin.com"),
 	ADMIN_PASSWORD: z.string().min(8).optional().default("changeme"),
+	// Where operator alerts go (Genum-key and system-organization failures, a late worker job).
+	// Not ADMIN_EMAIL, and not the system organization's members: its `SYSTEM_USER` and the
+	// bootstrapped admin are accounts, not mailboxes anyone reads. Unset, operator alerts are
+	// only logged.
+	OPS_ALERT_EMAIL: emailSchema.optional(),
 	// AI Provider
 	OPENAI_KEY: z.string().optional(),
 	ANTHROPIC_KEY: z.string().optional(),

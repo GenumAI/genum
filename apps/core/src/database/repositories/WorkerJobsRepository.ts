@@ -64,4 +64,9 @@ export class WorkerJobsRepository {
 			WHERE "name" = ${name} AND "lockedBy" = ${me}`;
 		return count === 1;
 	}
+
+	/** Every job's last completed run, for the failure-alerts job to tell whether one is late. */
+	public async listRuns(): Promise<{ name: string; lastRunAt: Date | null }[]> {
+		return this.prisma.workerJob.findMany({ select: { name: true, lastRunAt: true } });
+	}
 }

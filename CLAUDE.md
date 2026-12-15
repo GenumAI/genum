@@ -181,6 +181,7 @@ Single `.env` at repo root. Key variables:
 | `INSTANCE_TYPE` | no | `local` | `local` or `cloud` |
 | `AUTH0_*` | cloud only | — | Auth0 config for cloud mode |
 | `WORKER_MODE` | no | `inline` | `inline` runs the background jobs (`src/worker/`) inside core; `off` disables them |
+| `OPS_ALERT_EMAIL` | no | — | Recipient of operator failure alerts (Genum key, system org, late worker job); unset = logged only |
 
 Full schema with validation: `apps/core/src/env.ts`.
 

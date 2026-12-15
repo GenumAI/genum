@@ -4,6 +4,13 @@ import { db } from "@/database/db";
 import { expiredInvites } from "./expired-invites";
 import { jobs } from "./index";
 
+// `jobs` also registers failure-alerts, whose imports read env and open the ClickHouse client.
+vi.mock("@/env", () => ({ env: {} }));
+vi.mock("@/services/logger/client", () => ({
+	clickhouseClient: { query: vi.fn() },
+	CLICKHOUSE_TABLES: { LOGS: "logs" },
+}));
+
 vi.mock("@/database/db", () => ({
 	db: {
 		organization: {

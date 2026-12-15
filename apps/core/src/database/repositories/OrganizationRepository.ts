@@ -34,6 +34,29 @@ export class OrganizationRepository {
 		});
 	}
 
+	/**
+	 * Who is told about an organization's failures: its OWNER and ADMIN members, read live
+	 * at send time. Closed accounts are still members (their email is a tombstone); the
+	 * caller drops them. Null when the organization is gone.
+	 */
+	public async getAlertAudience(
+		orgId: number,
+	): Promise<{ id: number; name: string; emails: string[] } | null> {
+		const org = await this.prisma.organization.findUnique({
+			where: { id: orgId },
+			select: {
+				id: true,
+				name: true,
+				members: {
+					where: { role: { in: [OrganizationRole.OWNER, OrganizationRole.ADMIN] } },
+					select: { user: { select: { email: true } } },
+				},
+			},
+		});
+		if (!org) return null;
+		return { id: org.id, name: org.name, emails: org.members.map((m) => m.user.email) };
+	}
+
 	public async getOrganizationMembers(orgId: number) {
 		return await this.prisma.organization.findUnique({
 			where: {
