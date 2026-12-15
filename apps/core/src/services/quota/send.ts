@@ -17,16 +17,36 @@ export type QuotaNoticeDeps = {
  */
 const inFlight = new Set<string>();
 
+/** How long a notice the webhook did not take waits before this process posts it again. */
+export const RETRY_COOLDOWN_MS = 10 * 60 * 1000;
+
+/**
+ * `noticeId` -> epoch ms before which this process does not try it again. Without it, every
+ * run of a spent organization would query and post again while the webhook is down. Per
+ * process, like `inFlight`: a restart retries at once, which is fine.
+ */
+const retryAfter = new Map<string, number>();
+
 /**
  * Send the quota notice the state makes due, if any, to the organization's live OWNER and
  * ADMIN members, and record it only once it was delivered (or had nobody to go to). A failed
- * delivery records nothing, so the next charge (or, at 0, the next run attempt) resends the
- * same `noticeId`. Never rejects. Resolves to what happened, for tests and the log line.
+ * delivery records nothing, so a later charge (or, at 0, a later run attempt) resends the
+ * same `noticeId` once its retry cooldown has passed. An unset WEBHOOK_URL sends
+ * nothing. Never rejects. Resolves to what happened, for tests and the log line.
  */
 export async function sendQuotaNoticeIfDue(
 	state: QuotaState,
 	deps: QuotaNoticeDeps = {},
-): Promise<"none" | "in-flight" | "gone" | "sent" | "no-recipients" | "failed"> {
+): Promise<
+	| "none"
+	| "no-webhook"
+	| "backing-off"
+	| "in-flight"
+	| "gone"
+	| "sent"
+	| "no-recipients"
+	| "failed"
+> {
 	const deliver = deps.deliver ?? ((data) => webhooks.quotaNotice(data));
 	const now = deps.now ?? (() => new Date());
 	const log = deps.log ?? ((line: string) => console.log(line));
@@ -35,8 +55,11 @@ export async function sendQuotaNoticeIfDue(
 		// Runs after every charge: no database call unless a notice is due.
 		const level = dueLevel(state);
 		if (level === null) return "none";
+		// Nowhere to post: the notice would only ever fail. No query, no per-run log line.
+		if (!env.WEBHOOK_URL) return "no-webhook";
 
 		const id = quotaNoticeId(state.organizationId, level, state.grantedAt);
+		if (now().getTime() < (retryAfter.get(id) ?? 0)) return "backing-off";
 		if (inFlight.has(id)) return "in-flight";
 		inFlight.add(id);
 		try {
@@ -47,6 +70,7 @@ export async function sendQuotaNoticeIfDue(
 			const organization = { id: audience.id, name: audience.name };
 			if (recipients.length === 0) {
 				log(`[quota] notice ${id} has no live recipients`);
+				retryAfter.delete(id);
 				await db.organization.recordQuotaNotice(
 					state.organizationId,
 					level,
@@ -60,9 +84,11 @@ export async function sendQuotaNoticeIfDue(
 				buildQuotaNotice(state, level, organization, recipients, env.NODE_ENV),
 			);
 			if (!ok) {
-				log(`[quota] notice ${id} not delivered, will retry`);
+				retryAfter.set(id, now().getTime() + RETRY_COOLDOWN_MS);
+				log(`[quota] notice ${id} not delivered, will retry in 10 minutes`);
 				return "failed";
 			}
+			retryAfter.delete(id);
 			await db.organization.recordQuotaNotice(
 				state.organizationId,
 				level,
