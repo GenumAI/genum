@@ -1,9 +1,20 @@
 import { AiVendor } from "@/prisma";
-import { model } from "../builder";
-import type { BuiltModel } from "../builder";
+import { longContextPricing, model } from "../builder";
+import type { BuiltModel, ListedPrices } from "../builder";
 
 const OPENAI_RESPONSE_FORMAT = ["text", "json_object", "json_schema"] as const;
 const DEFAULT_RESPONSE_FORMAT = "text" as const;
+
+const GPT_6_LONG_CONTEXT_ABOVE = 272_000;
+const GPT_6_LONG_CONTEXT = { prompt: 2, completion: 1.5 };
+const GPT_6_ASTRA: ListedPrices = { prompt: 10, completion: 50, cacheRead: 1, cacheWrite: 12.5 };
+const GPT_6_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+const GPT_6_LUNA: ListedPrices = {
+	prompt: 0.1,
+	completion: 0.5,
+	cacheRead: 0.01,
+	cacheWrite: 0.125,
+};
 
 /** The GPT-5.6 family is the first OpenAI line to offer "max". */
 const GPT_5_6_REASONING_EFFORT = ["none", "low", "medium", "high", "xhigh", "max"] as const;
@@ -303,13 +314,17 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.tools()
 		.build(),
 
-	// GPT-6: prompts over 272K input tokens bill at 2x input and cache rates and 1.5x output.
-	// The registry holds one price per field, the short-context one. Verbosity is not
-	// documented for GPT-6, so none is declared.
+	// GPT-6: prompts over 272K input tokens bill at 2x input and cache rates and 1.5x output for
+	// the full request (OpenAI's model pages); the listed prices are the short-context ones and
+	// `longContextPricing` applies the multipliers. Verbosity is not documented for GPT-6, so
+	// none is declared.
 	model("gpt-6-astra", AiVendor.OPENAI)
 		.displayName("GPT-6 Astra")
 		.description("OpenAI's flagship model and its recommended starting point.")
-		.pricing({ prompt: 10, completion: 50, cacheRead: 1, cacheWrite: 12.5 })
+		.pricing(
+			GPT_6_ASTRA,
+			longContextPricing(GPT_6_ASTRA, GPT_6_LONG_CONTEXT_ABOVE, GPT_6_LONG_CONTEXT),
+		)
 		.limits(1_050_000, 128_000)
 		// The model page lists these levels and no default; medium is OpenAI's usual one.
 		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
@@ -320,7 +335,10 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6.1-sol", AiVendor.OPENAI)
 		.displayName("GPT-6.1 Sol")
 		.description("Balances GPT-6 intelligence against cost.")
-		.pricing({ prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 })
+		.pricing(
+			GPT_6_SOL,
+			longContextPricing(GPT_6_SOL, GPT_6_LONG_CONTEXT_ABOVE, GPT_6_LONG_CONTEXT),
+		)
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
 		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)
@@ -330,7 +348,10 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6-luna", AiVendor.OPENAI)
 		.displayName("GPT-6 Luna")
 		.description("The cheapest GPT-6 model, for cost-sensitive high-volume workloads.")
-		.pricing({ prompt: 0.1, completion: 0.5, cacheRead: 0.01, cacheWrite: 0.125 })
+		.pricing(
+			GPT_6_LUNA,
+			longContextPricing(GPT_6_LUNA, GPT_6_LONG_CONTEXT_ABOVE, GPT_6_LONG_CONTEXT),
+		)
 		.limits(1_050_000, 128_000)
 		.reasoningEffort(GPT_5_6_REASONING_EFFORT, "medium")
 		.responseFormat(OPENAI_RESPONSE_FORMAT, DEFAULT_RESPONSE_FORMAT)

@@ -1,6 +1,13 @@
 import { AiVendor } from "@/prisma";
-import { model } from "../builder";
-import type { BuiltModel } from "../builder";
+import { longContextPricing, model } from "../builder";
+import type { BuiltModel, ListedPrices } from "../builder";
+
+const HAIKU_5_5: ListedPrices = {
+	prompt: 0.1,
+	completion: 0.5,
+	cacheRead: 0.01,
+	cacheWrite: 0.125,
+};
 
 /** Anthropic defaults (all models share these) */
 const ANTHROPIC_TEMPERATURE = [0, 1, 0.5] as const; // min, max, default
@@ -158,10 +165,10 @@ export const ANTHROPIC_MODELS: BuiltModel[] = [
 		.description(
 			"Anthropic's fastest model, for high-volume, latency-sensitive tasks such as classification, extraction and routing.",
 		)
-		// Prices for prompts up to 100K tokens. A longer prompt bills at 5x these ($0.50 / $2.50,
-		// cache $0.05 / $0.625); a PriceModifier cannot see the prompt length, so that tier is
-		// not modelled, as with Gemini 2.5 Pro's long-context tier.
-		.pricing({ prompt: 0.1, completion: 0.5, cacheRead: 0.01, cacheWrite: 0.125 })
+		// Listed prices are for prompts up to 100K tokens; a longer prompt (cache reads and writes
+		// counted) bills at 5x on every price ($0.50 / $2.50, cache $0.05 / $0.625), per
+		// Anthropic's pricing page.
+		.pricing(HAIKU_5_5, longContextPricing(HAIKU_5_5, 100_000, { prompt: 5, completion: 5 }))
 		.limits(1_000_000, CLAUDE_5_MAX_TOKENS)
 		.reasoningEffort(CLAUDE_EFFORT, "medium")
 		.maxTokens(1, CLAUDE_5_MAX_TOKENS)

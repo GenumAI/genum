@@ -1,5 +1,5 @@
 import type { AiVendor } from "@/prisma";
-import type { BuiltModel, ListedPrices } from "./builder";
+import type { BuiltModel, ListedPrices, PriceContext } from "./builder";
 import { ALL_MODELS } from "./vendors";
 
 /**
@@ -36,16 +36,22 @@ function resolve(listed: ListedPrices): Prices {
  * Base prices come from the model row, which the registry sync keeps equal to the registry for
  * every registry model. Cache prices come from the registry alone — they are code-side only.
  * A model whose registry entry declares a `priceModifier` resolves all of its prices at call
- * time instead: DeepSeek halves them outside its peak hours.
+ * time instead: DeepSeek halves them outside its peak hours. `ctx` carries what a modifier may
+ * depend on; a missing field defaults to now and zero input tokens.
  *
  * Models absent from the registry (custom OpenAI-compatible providers, models seeded by an
  * older release) bill at the row's prices, with cache tokens at the prompt price.
  */
-export function getEffectivePrices(model: PricedModel): Prices {
+export function getEffectivePrices(model: PricedModel, ctx: Partial<PriceContext> = {}): Prices {
 	const registered = findRegistryModel(model.vendor, model.name);
 
 	if (registered?.priceModifier) {
-		return resolve(registered.priceModifier());
+		return resolve(
+			registered.priceModifier({
+				at: ctx.at ?? new Date(),
+				inputTokens: ctx.inputTokens ?? 0,
+			}),
+		);
 	}
 
 	return resolve({

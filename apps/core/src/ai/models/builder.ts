@@ -24,13 +24,50 @@ export type ListedPrices = {
 	cacheWrite?: number;
 };
 
+/** What a price may depend on: when the run is billed, and how long its prompt was. */
+export type PriceContext = {
+	at: Date;
+	/** Every input token of the run, cache reads and writes included. */
+	inputTokens: number;
+};
+
 /**
- * Returns the prices to bill a run at, at the moment it is called.
+ * Returns the prices to bill a run at, given the moment it is billed and its prompt length.
  * Lets a vendor express pricing that the static prices cannot — DeepSeek, for example,
- * halves every price outside its peak hours.
+ * halves every price outside its peak hours, and some vendors bill long prompts at a higher rate.
  * Code-side only: never seeded to the database.
  */
-export type PriceModifier = () => ListedPrices;
+export type PriceModifier = (ctx: PriceContext) => ListedPrices;
+
+/**
+ * Bills at `base` up to and including `above` input tokens, and every price multiplied by its
+ * factor beyond that. A cache price without its own factor follows the prompt factor.
+ */
+export function longContextPricing(
+	base: ListedPrices,
+	above: number,
+	factor: { prompt: number; completion: number; cacheRead?: number; cacheWrite?: number },
+): PriceModifier {
+	return ({ inputTokens }) => {
+		// A provider that reports no usage must never be billed at the long-context tier.
+		if (!Number.isFinite(inputTokens) || inputTokens <= above) {
+			return base;
+		}
+
+		return {
+			prompt: base.prompt * factor.prompt,
+			completion: base.completion * factor.completion,
+			cacheRead:
+				base.cacheRead === undefined
+					? undefined
+					: base.cacheRead * (factor.cacheRead ?? factor.prompt),
+			cacheWrite:
+				base.cacheWrite === undefined
+					? undefined
+					: base.cacheWrite * (factor.cacheWrite ?? factor.prompt),
+		};
+	};
+}
 
 export type BuiltModel = SeedModelFields & {
 	/** API parameters schema for validation (ModelConfig.parameters) */

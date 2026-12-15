@@ -17,7 +17,7 @@ const FLASH_PROMO: ListedPrices = { prompt: 0.75, completion: 3.75, cacheRead: 0
 const FLASH_STANDARD: ListedPrices = { prompt: 1.5, completion: 7.5, cacheRead: 0.15 };
 
 function untilThenAfter(at: Date, until: ListedPrices, after: ListedPrices): PriceModifier {
-	return () => (Date.now() < at.getTime() ? until : after);
+	return (ctx) => (ctx.at.getTime() < at.getTime() ? until : after);
 }
 
 /**
@@ -71,6 +71,9 @@ export const GEMINI_MODELS: BuiltModel[] = [
 		.description(
 			"Gemini 2.5 Pro is Google's state-of-the-art thinking model, capable of reasoning over complex problems in code, math, and STEM, as well as analyzing large datasets, codebases, and documents using long context.",
 		)
+		// Google's pricing page no longer lists the Gemini 2.5 Pro text model (only its TTS
+		// variant), so its >200K-token tier is unconfirmed and deliberately not modelled: these
+		// are the listed prices for prompts up to 200K tokens.
 		.pricing({ prompt: 1.25, completion: 10, cacheRead: 0.125 })
 		.limits(1_048_576, 65_536)
 		.temperature(...GEMINI_TEMPERATURE)
