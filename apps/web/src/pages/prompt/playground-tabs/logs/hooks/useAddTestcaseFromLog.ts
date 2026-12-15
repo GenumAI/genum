@@ -199,6 +199,9 @@ export function useAddTestcaseFromLog({
 		// `logDetail` is still loading, or failed: creating a testcase now would silently
 		// make an empty one.
 		if (!selectedLog || !logDetail) return;
+		// The log retention setting deleted the input: the testcase would be empty too. The
+		// dialog disables the button for this; the guard keeps any other caller honest.
+		if (logDetail.content_expired && !logDetail.in) return;
 
 		const targetPromptId = Number(selectedLog.prompt_id ?? promptId);
 		if (!targetPromptId) return;

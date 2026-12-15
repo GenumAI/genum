@@ -9,6 +9,7 @@ import {
 } from "@/components/ui/select";
 import { LogsTable } from "../prompt/playground-tabs/logs/components/LogsTable";
 import { LogsFilter } from "./components/LogsFilter";
+import { LogRetentionNotice } from "./components/LogRetentionNotice";
 import { LogDetailsDialog } from "@/pages/prompt/playground-tabs/logs/components/LogDetailsDialog";
 import { useAddTestcaseFromLog } from "@/pages/prompt/playground-tabs/logs/hooks/useAddTestcaseFromLog";
 import { TestcaseStepPickerDialog } from "@/components/dialogs/TestcaseStepPickerDialog";
@@ -35,11 +36,13 @@ export function LogsPage() {
 		[selectedLog?.prompt_id, logsFilter.promptId],
 	);
 
-	const { logs, total, isFetchingLogs, isLogsError, refetchLogs } = useProjectLogsData({
-		page,
-		pageSize,
-		logsFilter,
-	});
+	const { logs, total, retention, isFetchingLogs, isLogsError, refetchLogs } = useProjectLogsData(
+		{
+			page,
+			pageSize,
+			logsFilter,
+		},
+	);
 	const { promptNames, refetchPromptNames } = useProjectPromptNames();
 
 	// No promptId: this page spans prompts, so the detail lookup is scoped by the project.
@@ -93,6 +96,7 @@ export function LogsPage() {
 				queryInput={queryInput}
 				onQueryChange={handleQueryChange}
 			/>
+			<LogRetentionNotice retention={retention} />
 			<div className="w-full">
 				{isLogsError ? (
 					<div className="mb-2 text-sm text-destructive">
@@ -169,6 +173,7 @@ export function LogsPage() {
 				setIsOutputExpanded={setIsOutputExpanded}
 				handleAddTestcaseFromLog={handleAddTestcaseFromLog}
 				creatingTestcase={creatingTestcase}
+				retention={retention}
 				promptNames={promptNames}
 				isSinglePromptPage={false}
 			/>
