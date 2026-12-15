@@ -95,6 +95,19 @@ describe("registry lifecycle entries", () => {
 		expect(replacement?.lifecycle?.status).not.toBe("retired");
 	});
 
+	it.each(
+		withdrawn
+			.filter((m) => m.lifecycle?.replacement && !m.lifecycle.allowDowngrade)
+			.map((m) => [m.name, m] as const),
+	)("%s does not replace it with a lower tier or a preview unless allowed", (_, m) => {
+		const replacement = ALL_MODELS.find(
+			(r) => r.name === m.lifecycle?.replacement && r.vendor === m.vendor,
+		)!;
+		expect(replacement.promptPrice).toBeGreaterThanOrEqual(m.promptPrice / 3);
+		expect(replacement.completionPrice).toBeGreaterThanOrEqual(m.completionPrice / 3);
+		expect(replacement.name).not.toMatch(/preview/i);
+	});
+
 	// A system prompt on a withdrawn model breaks the Genum feature built on it the day the vendor
 	// shuts it down. Marking a model deprecated fails here until its system prompts name another,
 	// which `migrateSystemPromptModels` then moves every install onto at deploy.

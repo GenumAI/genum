@@ -27,7 +27,8 @@ function untilThenAfter(at: Date, until: ListedPrices, after: ListedPrices): Pri
  */
 export const GEMINI_MODELS: BuiltModel[] = [
 	model("gemini-2.0-flash", AiVendor.GOOGLE)
-		.retired("2026-06-01", "gemini-3-flash-preview")
+		// v1.13.3 already moved its prompts; the downgrade was reviewed then.
+		.retired("2026-06-01", "gemini-3-flash-preview", { allowDowngrade: true })
 		.displayName("Gemini 2.0 Flash")
 		.description(
 			"Delivers next-gen features and improved capabilities, including superior speed, native tool use, multimodal generation, and a 1M token context window.",
@@ -90,7 +91,8 @@ export const GEMINI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gemini-3-pro-preview", AiVendor.GOOGLE)
-		.retired("2026-03-09", "gemini-3.1-pro-preview")
+		// v1.13.3 already moved its prompts; the downgrade was reviewed then.
+		.retired("2026-03-09", "gemini-3.1-pro-preview", { allowDowngrade: true })
 		.displayName("Gemini 3 Pro Preview")
 		.description(
 			"Gemini 3 is our most intelligent model family to date, built on a foundation of state-of-the-art reasoning.",

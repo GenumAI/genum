@@ -60,8 +60,16 @@ export type BuiltModel = SeedModelFields & {
  * never switched to on their behalf: a different model changes a prompt's answers and its cost.
  */
 export type ModelLifecycle =
-	| { status: "deprecated"; retiresOn: string; replacement?: string }
-	| { status: "retired"; retiredOn: string; replacement?: string };
+	| {
+			status: "deprecated";
+			retiresOn: string;
+			replacement?: string;
+			allowDowngrade?: boolean;
+	  }
+	| { status: "retired"; retiredOn: string; replacement?: string; allowDowngrade?: boolean };
+
+/** `allowDowngrade` records that a replacement below the entry's tier, or a preview, was reviewed. */
+export type LifecycleOptions = { allowDowngrade?: boolean };
 
 type ModelBuilderState = {
 	name: string;
@@ -157,13 +165,23 @@ function createModelBuilder(name: string, vendor: AiVendor): ModelBuilder {
 			return builder;
 		},
 
-		deprecated(retiresOn: string, replacement?: string) {
-			state.lifecycle = { status: "deprecated", retiresOn, replacement };
+		deprecated(retiresOn: string, replacement?: string, options?: LifecycleOptions) {
+			state.lifecycle = {
+				status: "deprecated",
+				retiresOn,
+				replacement,
+				allowDowngrade: options?.allowDowngrade,
+			};
 			return builder;
 		},
 
-		retired(retiredOn: string, replacement?: string) {
-			state.lifecycle = { status: "retired", retiredOn, replacement };
+		retired(retiredOn: string, replacement?: string, options?: LifecycleOptions) {
+			state.lifecycle = {
+				status: "retired",
+				retiredOn,
+				replacement,
+				allowDowngrade: options?.allowDowngrade,
+			};
 			return builder;
 		},
 
@@ -207,9 +225,9 @@ export interface ModelBuilder {
 	): ModelBuilder;
 	verbosity(allowed: readonly string[], defaultValue: string): ModelBuilder;
 	/** The vendor has announced a shutdown on `retiresOn` (YYYY-MM-DD). A warning only. */
-	deprecated(retiresOn: string, replacement?: string): ModelBuilder;
+	deprecated(retiresOn: string, replacement?: string, options?: LifecycleOptions): ModelBuilder;
 	/** The vendor shut the model down on `retiredOn` (YYYY-MM-DD). Runs on it are refused. */
-	retired(retiredOn: string, replacement?: string): ModelBuilder;
+	retired(retiredOn: string, replacement?: string, options?: LifecycleOptions): ModelBuilder;
 	build(): BuiltModel;
 }
 
