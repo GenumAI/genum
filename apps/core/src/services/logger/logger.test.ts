@@ -215,6 +215,7 @@ describe("runPrompt analytics", () => {
 		(getApiKeyByQuota as Mock).mockResolvedValue({
 			apiKey: { key: "sk-test" },
 			quotaUsed: true,
+			keyOwner: "genum",
 		});
 		(generateOpenAI as Mock).mockResolvedValue(COMPLETION);
 	});

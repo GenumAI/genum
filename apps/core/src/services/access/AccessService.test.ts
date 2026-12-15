@@ -4,7 +4,9 @@ import {
 	checkPlaceholderAccess,
 	checkTestcaseAccess,
 	getApiKeyByQuota,
+	ProviderKeyMissingError,
 } from "./AccessService";
+import { KeyOwner } from "@/services/logger/types";
 import { db } from "@/database/db";
 import { isCloudInstance } from "@/utils/env";
 import { AiVendor } from "@/prisma";
@@ -153,7 +155,11 @@ describe("AccessService", () => {
 
 				const result = await getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor);
 
-				expect(result).toEqual({ apiKey: mockApiKey, quotaUsed: false });
+				expect(result).toEqual({
+					apiKey: mockApiKey,
+					quotaUsed: false,
+					keyOwner: KeyOwner.org,
+				});
 				expect(db.providerKeys.getOrganizationApiKey).toHaveBeenCalledWith(
 					mockOrgId,
 					mockVendor,
@@ -166,6 +172,36 @@ describe("AccessService", () => {
 				await expect(
 					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
 				).rejects.toThrow(`User API key not found for ${mockVendor}`);
+			});
+
+			it("names the organization as the missing key's owner once quota is spent", async () => {
+				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue(null);
+
+				await expect(
+					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
+				).rejects.toMatchObject({
+					name: "ProviderKeyMissingError",
+					keyOwner: "org",
+					message: `User API key not found for ${mockVendor}`,
+				});
+			});
+
+			it("names Genum as the missing key's owner while quota remains", async () => {
+				vi.mocked(db.system.getSystemOrganizationId).mockResolvedValue(1);
+				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue({
+					key: "",
+				} as any);
+
+				const error = await getApiKeyByQuota(quotaOf(5), mockOrgId, mockVendor).catch(
+					(e) => e,
+				);
+
+				expect(error).toBeInstanceOf(ProviderKeyMissingError);
+				expect(error).toMatchObject({
+					keyOwner: "genum",
+					message: `System API key not found for ${mockVendor}`,
+				});
+				expect(error.statusCode).toBeUndefined();
 			});
 
 			it("should return system API key when balance is positive", async () => {
@@ -182,7 +218,11 @@ describe("AccessService", () => {
 					mockVendor,
 				);
 
-				expect(result).toEqual({ apiKey: mockSystemApiKey, quotaUsed: true });
+				expect(result).toEqual({
+					apiKey: mockSystemApiKey,
+					quotaUsed: true,
+					keyOwner: KeyOwner.genum,
+				});
 				expect(db.system.getSystemOrganizationId).toHaveBeenCalled();
 				expect(db.providerKeys.getOrganizationApiKey).toHaveBeenCalledWith(
 					mockSystemId,
@@ -217,7 +257,11 @@ describe("AccessService", () => {
 
 				const result = await getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor);
 
-				expect(result).toEqual({ apiKey: { key: "org-key" }, quotaUsed: false });
+				expect(result).toEqual({
+					apiKey: { key: "org-key" },
+					quotaUsed: false,
+					keyOwner: KeyOwner.org,
+				});
 			});
 
 			it("should not fall back to the system key when the organization has its own", async () => {
@@ -241,7 +285,9 @@ describe("AccessService", () => {
 
 				const result = await getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor);
 
-				expect(result).toEqual({ apiKey: { key: "system-key" }, quotaUsed: false });
+				// Genum's key, but nothing is charged: owner and billing are separate facts.
+				expect(result).toMatchObject({ quotaUsed: false, keyOwner: KeyOwner.genum });
+				expect(result.apiKey).toEqual({ key: "system-key" });
 			});
 
 			it("should treat an empty stored key as missing and fall back", async () => {
@@ -250,7 +296,11 @@ describe("AccessService", () => {
 
 				const result = await getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor);
 
-				expect(result).toEqual({ apiKey: { key: "system-key" }, quotaUsed: false });
+				expect(result).toEqual({
+					apiKey: { key: "system-key" },
+					quotaUsed: false,
+					keyOwner: KeyOwner.genum,
+				});
 			});
 
 			it("should never charge quota on a local instance", async () => {
@@ -280,6 +330,23 @@ describe("AccessService", () => {
 				await expect(
 					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
 				).rejects.toThrow(`System API key not found for ${mockVendor}`);
+			});
+
+			it("names Genum when a self-hosted instance has neither key", async () => {
+				keysByOrg({ [mockOrgId]: null, [SYSTEM_ORG_ID]: null });
+
+				await expect(
+					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
+				).rejects.toMatchObject({ keyOwner: "genum" });
+			});
+
+			it("leaves a missing system organization a plain error", async () => {
+				vi.mocked(db.providerKeys.getOrganizationApiKey).mockResolvedValue(null);
+				vi.mocked(db.system.getSystemOrganizationId).mockResolvedValue(null);
+
+				await expect(
+					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
+				).rejects.not.toBeInstanceOf(ProviderKeyMissingError);
 			});
 
 			it("should throw error if the only key found is empty", async () => {

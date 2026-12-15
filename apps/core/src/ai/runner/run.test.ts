@@ -83,6 +83,7 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 		vi.mocked(getApiKeyByQuota).mockResolvedValue({
 			apiKey: { key: "sk-test" },
 			quotaUsed: true,
+			keyOwner: "genum",
 		} as never);
 		vi.mocked(generateOpenAI).mockResolvedValue(completion() as never);
 	});
