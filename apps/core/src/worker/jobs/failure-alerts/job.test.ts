@@ -455,4 +455,41 @@ describe("failure-alerts job", () => {
 		expect(delivered()).toMatchObject({ alertId: "11-1", event: "opened", errorCount: 4 });
 	});
 
+	describe("when the ClickHouse window query fails", () => {
+		const boom = new Error("clickhouse down");
+		const workerKey = {
+			scope: "system",
+			organizationId: null,
+			vendor: "worker",
+			kind: "worker_late",
+		};
+
+		it("still opens and sends the worker incident, then rethrows", async () => {
+			mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+			vi.mocked(db.workerJobs.listRuns).mockResolvedValue([
+				{ name: "expired-invites", lastRunAt: ago(4 * HOUR) },
+			]);
+			const queryWindow = vi.fn().mockRejectedValue(boom);
+			await expect(run(makeJob([], { queryWindow }))).rejects.toBe(boom);
+
+			expect(incidents.open).toHaveBeenCalledWith(workerKey, NOW, NOW, 1);
+			expect(delivered()).toMatchObject({ event: "opened", kind: "worker_late" });
+		});
+
+		it("resolves nothing else, though no window saw those keys", async () => {
+			mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+			incidents.listOpen.mockResolvedValue([
+				incidentRow({ notifyCount: 1, lastNotifiedAt: ago(HOUR), lastErrorAt: ago(31 * MIN) }),
+				incidentRow({ id: 12, ...genumKey, lastErrorAt: ago(31 * MIN) }),
+				incidentRow({ id: 13, ...workerKey, notifyCount: 1, lastErrorAt: ago(31 * MIN) }),
+			]);
+			const queryWindow = vi.fn().mockRejectedValue(boom);
+			await expect(run(makeJob([], { queryWindow }))).rejects.toBe(boom);
+
+			expect(deliver).not.toHaveBeenCalled();
+			expect(incidents.recordNotified).not.toHaveBeenCalled();
+			expect(incidents.close).toHaveBeenCalledTimes(1);
+			expect(incidents.close).toHaveBeenCalledWith(13, NOW);
+		});
+	});
 });

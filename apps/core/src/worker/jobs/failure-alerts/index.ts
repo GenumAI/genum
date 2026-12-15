@@ -57,15 +57,31 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 			const at = now();
 			const systemOrgId = await db.system.getSystemOrganizationId();
 
-			const groups = await queryWindow(at, signal);
-			const observations = observe(groups, systemOrgId);
+			// The self-watch reads only Postgres, so it runs before the ClickHouse query: a
+			// ClickHouse outage must not also blind the job to a stalled worker.
 			const late = findLateJobs(
 				await db.workerJobs.listRuns(),
 				deps.watched(),
 				at,
 				FAILURE_ALERTS,
 			);
-			observations.push(workerObservation(late, at));
+			const worker = workerObservation(late, at);
+			const workerId = keyId(worker.key);
+
+			// If the window query fails, only the worker key is processed and the error is
+			// rethrown afterwards, so the run records it and no other incident is resolved on
+			// the strength of a window nobody read.
+			let groups: FailureGroup[] = [];
+			let windowError: { error: unknown } | null = null;
+			try {
+				groups = await queryWindow(at, signal);
+			} catch (error) {
+				if (signal.aborted) throw error;
+				windowError = { error };
+				log(`[worker] failure-alerts window query failed, watching the worker only`);
+			}
+			const observations = windowError ? [] : observe(groups, systemOrgId);
+			observations.push(worker);
 
 			const open = new Map<string, AlertIncident>();
 			for (const i of await db.alertIncidents.listOpen()) open.set(keyId(keyOf(i)), i);
@@ -147,6 +163,7 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 			let dropped = 0;
 
 			for (const [id, incident] of open) {
+				if (windowError && id !== workerId) continue;
 				if (suppressed.has(id)) continue;
 				const o = seen.get(id);
 				const pending = pendingEvent(
@@ -268,6 +285,7 @@ export function createFailureAlertsJob(deps: FailureAlertsDeps): Job {
 			log(
 				`[worker] failure-alerts groups=${groups.length} open=${open.size} sent=${sent} failed=${failed} dropped=${dropped}`,
 			);
+			if (windowError) throw windowError.error;
 		},
 	};
 }
