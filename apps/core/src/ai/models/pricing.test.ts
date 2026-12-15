@@ -298,7 +298,8 @@ describe("price context", () => {
 		expect(long.prompt).toBe(prompt * 2);
 		expect(long.completion).toBe(completion * 1.5);
 	});
-	// [name, prompt, completion, cacheRead, cacheWrite] as listed on OpenAI's model pages.
+	// [name, prompt, completion, cacheRead, cacheWrite] as listed on OpenAI's model pages (and, for
+	// gpt-5.6-sol, its pricing page).
 	const OPENAI_LISTED: [string, number, number, number | undefined, number | undefined][] = [
 		["gpt-6.3-astra", 8, 40, 0.4, 10],
 		["gpt-6.2-astra", 8, 40, 0.4, 10],

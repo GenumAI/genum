@@ -8,8 +8,8 @@ const DEFAULT_RESPONSE_FORMAT = "text" as const;
 const LONG_CONTEXT_ABOVE = 272_000;
 const LONG_CONTEXT = { prompt: 2, completion: 1.5 };
 const GPT_6_ASTRA: ListedPrices = { prompt: 10, completion: 50, cacheRead: 1, cacheWrite: 12.5 };
+/** GPT-6.1 Sol and GPT-6.2 Sol list the same prices. */
 const GPT_6_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
-/** GPT-6.2 Astra and GPT-6.3 Astra list the same prices. */
 const GPT_5_4: ListedPrices = { prompt: 2.5, completion: 15, cacheRead: 0.25 };
 const GPT_5_5: ListedPrices = { prompt: 5, completion: 30, cacheRead: 0.5 };
 const GPT_5_5_PRO: ListedPrices = { prompt: 30, completion: 180 };
@@ -21,8 +21,13 @@ const GPT_5_6_LUNA: ListedPrices = {
 	cacheWrite: 0.25,
 };
 const GPT_5_6_SOL: ListedPrices = { prompt: 5, completion: 30, cacheRead: 0.5, cacheWrite: 6.25 };
-const GPT_6_2_ASTRA: ListedPrices = { prompt: 8, completion: 40, cacheRead: 0.4, cacheWrite: 10 };
-const GPT_6_2_SOL: ListedPrices = { prompt: 2, completion: 10, cacheRead: 0.1, cacheWrite: 2.5 };
+/** GPT-6.2 Astra and GPT-6.3 Astra list the same prices. */
+const GPT_6_2_AND_6_3_ASTRA: ListedPrices = {
+	prompt: 8,
+	completion: 40,
+	cacheRead: 0.4,
+	cacheWrite: 10,
+};
 const GPT_6_1_TERRA: ListedPrices = { prompt: 1, completion: 5, cacheRead: 0.05, cacheWrite: 1.25 };
 /** The original GPT-6 Sol caches at 10% of input, twice what GPT-6.1 Sol charges. */
 const GPT_6_SOL_ORIGINAL: ListedPrices = {
@@ -41,8 +46,12 @@ const GPT_6_LUNA: ListedPrices = {
 /** The GPT-5.6 family is the first OpenAI line to offer "max". */
 const GPT_5_6_REASONING_EFFORT = ["none", "low", "medium", "high", "xhigh", "max"] as const;
 
+// OpenAI's deprecations page (notice of 2026-10-14) names gpt-6-luna as the successor of all four
+// models shutting down on 2027-01-14. The full-size gpt-4o and gpt-4.1 point at GPT-6.1 Terra
+// instead, a product decision: Luna is a tier below them. The minis follow OpenAI to Luna.
 export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-4o", AiVendor.OPENAI)
+		.deprecated("2027-01-14", "gpt-6.1-terra")
 		.displayName("GPT-4o")
 		.description(
 			'GPT-4o ("o" for "omni") is our versatile, high-intelligence flagship model. It accepts both text and image inputs, and produces text outputs (including Structured Outputs). It is the best model for most tasks, and is our most capable model outside of our o-series models.',
@@ -56,6 +65,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-4o-mini", AiVendor.OPENAI)
+		.deprecated("2027-01-14", "gpt-6-luna")
 		.displayName("GPT-4o mini")
 		.description(
 			"OpenAI's most cost-efficient small model that's smarter and cheaper than GPT-3.5 Turbo",
@@ -69,6 +79,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-4.1", AiVendor.OPENAI)
+		.deprecated("2027-01-14", "gpt-6.1-terra")
 		.displayName("GPT-4.1")
 		.description(
 			"GPT-4.1 is our flagship model for complex tasks. It is well suited for problem solving across domains.",
@@ -82,7 +93,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-4.1-nano", AiVendor.OPENAI)
-		.retired("2026-10-23", "gpt-6-luna")
+		.retired("2026-10-23", "gpt-5.6-luna")
 		.displayName("GPT-4.1 nano")
 		.description("GPT-4.1 nano is the fastest, most cost-effective GPT-4.1 model.")
 		.pricing({ prompt: 0.1, completion: 0.4, cacheRead: 0.025 })
@@ -94,6 +105,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-4.1-mini", AiVendor.OPENAI)
+		// GPT-6 Luna is the successor OpenAI names; it lists $0.10 input against GPT-4.1 mini's $0.40.
+		.deprecated("2027-01-14", "gpt-6-luna", { allowDowngrade: true })
 		.displayName("GPT-4.1 mini")
 		.description(
 			"GPT-4.1 mini provides a balance between intelligence, speed, and cost that makes it an attractive model for many use cases.",
@@ -107,7 +120,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3", AiVendor.OPENAI)
-		.retired("2026-12-11", "gpt-6.1-sol")
+		.retired("2026-12-11", "gpt-6.2-sol")
 		.displayName("o3")
 		.description(
 			"o3 is a well-rounded and powerful model across domains. It sets a new standard for math, science, coding, and visual reasoning tasks. It also excels at technical writing and instruction-following.",
@@ -120,8 +133,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3-pro", AiVendor.OPENAI)
-		// Lower tier; accepted when the vendor retired it (v1.13.3).
-		.retired("2026-12-11", "gpt-6.1-sol", { allowDowngrade: true })
+		// Priced above GPT-6.2 Sol ($20/$80 against $2/$10); that is the successor OpenAI names.
+		.retired("2026-12-11", "gpt-6.2-sol", { allowDowngrade: true })
 		.displayName("o3 pro")
 		.description(
 			"o3 pro is a more powerful version of o3. It is optimized for complex tasks and problem solving.",
@@ -134,8 +147,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o3-mini", AiVendor.OPENAI)
-		// Lower tier; accepted when the vendor retired it (v1.13.3).
-		.retired("2026-10-23", "gpt-6-luna", { allowDowngrade: true })
+		.retired("2026-10-23", "gpt-5.6-sol")
 		.displayName("o3 mini")
 		.description(
 			"o3 mini is a smaller version of o3. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -148,8 +160,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("o4-mini", AiVendor.OPENAI)
-		// Lower tier; accepted when the vendor retired it (v1.13.3).
-		.retired("2026-10-23", "gpt-6-luna", { allowDowngrade: true })
+		.retired("2026-10-23", "gpt-5.6-terra")
 		.displayName("o4 mini")
 		.description(
 			"o4 mini is a smaller version of o4. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -162,7 +173,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5", AiVendor.OPENAI)
-		.retired("2026-12-11", "gpt-6.1-sol")
+		.retired("2026-12-11", "gpt-6.2-sol")
 		.displayName("GPT-5")
 		.description(
 			"GPT-5 is a powerful model for coding and agentic tasks with configurable reasoning and non-reasoning effort.",
@@ -176,8 +187,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-mini", AiVendor.OPENAI)
-		// Lower tier; accepted when the vendor retired it (v1.13.3).
-		.retired("2026-12-11", "gpt-6-luna", { allowDowngrade: true })
+		.retired("2026-12-11", "gpt-6.1-terra")
 		.displayName("GPT-5 mini")
 		.description(
 			"GPT-5 mini is a smaller version of GPT-5. It is optimized for fast, effective reasoning with exceptionally efficient performance in coding and visual tasks.",
@@ -205,8 +215,8 @@ export const OPENAI_MODELS: BuiltModel[] = [
 		.build(),
 
 	model("gpt-5-pro", AiVendor.OPENAI)
-		// Lower tier; accepted when the vendor retired it (v1.13.3).
-		.retired("2026-12-11", "gpt-6.1-sol", { allowDowngrade: true })
+		// Priced above GPT-6.2 Sol ($15/$120 against $2/$10); that is the successor OpenAI names.
+		.retired("2026-12-11", "gpt-6.2-sol", { allowDowngrade: true })
 		.displayName("GPT-5 pro")
 		.description(
 			"GPT-5 pro is a more powerful version of GPT-5. It is optimized for complex tasks and problem solving.",
@@ -426,7 +436,10 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6.2-astra", AiVendor.OPENAI)
 		.displayName("GPT-6.2 Astra")
 		.description("A reasoning model for coding, computer use, and document editing.")
-		.pricing(GPT_6_2_ASTRA, longContextPricing(GPT_6_2_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.pricing(
+			GPT_6_2_AND_6_3_ASTRA,
+			longContextPricing(GPT_6_2_AND_6_3_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT),
+		)
 		.limits(1_050_000, 128_000)
 		// The model page lists no levels and says only that `none` is rejected; these are the levels
 		// GPT-6.3 Astra lists, and medium is OpenAI's usual default.
@@ -438,7 +451,7 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6.2-sol", AiVendor.OPENAI)
 		.displayName("GPT-6.2 Sol")
 		.description("Our go-to model for everyday work, from coding to powering agents at scale.")
-		.pricing(GPT_6_2_SOL, longContextPricing(GPT_6_2_SOL, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.pricing(GPT_6_SOL, longContextPricing(GPT_6_SOL, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
 		.limits(1_050_000, 128_000)
 		// The model page lists no levels and says only that `none` is rejected; these are the levels
 		// GPT-6.3 Astra lists, and medium is OpenAI's usual default.
@@ -450,7 +463,10 @@ export const OPENAI_MODELS: BuiltModel[] = [
 	model("gpt-6.3-astra", AiVendor.OPENAI)
 		.displayName("GPT-6.3 Astra")
 		.description("Our flagship model for your hardest projects.")
-		.pricing(GPT_6_2_ASTRA, longContextPricing(GPT_6_2_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT))
+		.pricing(
+			GPT_6_2_AND_6_3_ASTRA,
+			longContextPricing(GPT_6_2_AND_6_3_ASTRA, LONG_CONTEXT_ABOVE, LONG_CONTEXT),
+		)
 		.limits(1_050_000, 128_000)
 		// The model page lists these levels and no default; medium is OpenAI's usual one.
 		.reasoningEffort(["low", "medium", "high", "xhigh", "max"], "medium")
