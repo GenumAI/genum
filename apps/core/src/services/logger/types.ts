@@ -270,6 +270,8 @@ export interface ProjectLogsFilter {
 	toDate?: Date;
 	source?: SourceType;
 	query?: string;
+	/** See `buildWhereConditions`' `contentKeptFrom`. */
+	contentKeptFrom?: Date | null;
 }
 
 export interface OrganizationUsageStats {

@@ -96,7 +96,6 @@ export function LogsPage() {
 				queryInput={queryInput}
 				onQueryChange={handleQueryChange}
 			/>
-			<LogRetentionNotice retention={retention} />
 			<div className="w-full">
 				{isLogsError ? (
 					<div className="mb-2 text-sm text-destructive">
@@ -160,6 +159,7 @@ export function LogsPage() {
 						</div>
 					</div>
 				</div>
+				<LogRetentionNotice retention={retention} />
 			</div>
 			<LogDetailsDialog
 				open={isLogDetailsOpen}

@@ -205,7 +205,7 @@ describe("ProjectController logs: content retention", () => {
 		]);
 	});
 
-	it("marks each list row by age and reports the retention", async () => {
+	it("cuts the list at the content cutoff and reports the retention", async () => {
 		vi.mocked(getProjectLogs).mockResolvedValue({
 			logs: [
 				{ log_id: "1", prompt_id: 3, timestamp: old },
@@ -228,6 +228,10 @@ describe("ProjectController logs: content retention", () => {
 			["2", false],
 		]);
 		expect(body.retention?.days).toBe(30);
+		// The list itself is cut at the content cutoff, so no expired row reaches it.
+		const filters = vi.mocked(getProjectLogs).mock.calls[0][4];
+		const keptFrom = filters?.contentKeptFrom?.getTime() ?? 0;
+		expect(Math.abs(keptFrom - (Date.now() - 30 * DAY))).toBeLessThan(60_000);
 	});
 
 	it("marks the detail from the timestamp it was asked for", async () => {
@@ -255,6 +259,7 @@ describe("ProjectController logs: content retention", () => {
 		await controller.getProjectLogs(makeReq({ query: {} }), res);
 
 		const body = captured.body as { logs: { content_expired: boolean }[]; retention: unknown };
+		expect(vi.mocked(getProjectLogs).mock.calls[0][4]?.contentKeptFrom).toBeUndefined();
 		expect(body.retention).toBeNull();
 		expect(body.logs[0].content_expired).toBe(false);
 	});

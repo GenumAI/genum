@@ -226,17 +226,17 @@ export class ProjectController {
 		const { page, pageSize, fromDate, toDate, logLevel, promptId, source, query } =
 			ProjectLogsQuerySchema.parse(req.query);
 
-		const [logs, retention] = await Promise.all([
-			getProjectLogs(metadata.orgID, metadata.projID, page, pageSize, {
-				fromDate,
-				toDate,
-				logLevel: logLevel as LogLevel,
-				promptId,
-				source: source as SourceType,
-				query,
-			}),
-			getLogRetention(),
-		]);
+		// Read first: the list only shows rows whose content is still kept.
+		const retention = await getLogRetention();
+		const logs = await getProjectLogs(metadata.orgID, metadata.projID, page, pageSize, {
+			fromDate,
+			toDate,
+			logLevel: logLevel as LogLevel,
+			promptId,
+			source: source as SourceType,
+			query,
+			contentKeptFrom: retention.view?.contentExpiredBefore,
+		});
 
 		const promptNamesAll = await db.prompts.getPromptNames(metadata.projID);
 		const usedPromptIds = new Set(

@@ -134,9 +134,6 @@ export class WhereBuilder {
 	}
 
 	/**
-	 * Cannot match content expired by LOG_CONTENT_RETENTION_DAYS: an expired `in`/`out` reads
-	 * back as ''. The logs pages say so (LogRetentionNotice).
-	 *
 	 * Add text search in 'in' and 'out' fields (case-insensitive)
 	 * Uses positionCaseInsensitive function which is safe for parameterized queries
 	 */
@@ -197,6 +194,13 @@ export function buildWhereConditions(
 	logLevel?: LogLevel,
 	projectIds?: number[],
 	query?: string,
+	/**
+	 * LOG_CONTENT_RETENTION_DAYS' `contentExpiredBefore`: rows older than this may have lost
+	 * their content, so a log LIST does not show them. Raises the lower bound to the later of
+	 * the two, in the same WHERE the COUNT uses, so totals and pages agree. Only the list
+	 * queries pass it; stats and alerts count every row, content or not.
+	 */
+	contentKeptFrom?: Date | null,
 ) {
 	const builder = WhereBuilder.forOrg(orgId);
 
@@ -212,7 +216,7 @@ export function buildWhereConditions(
 		builder.projectIds(projectIds);
 	}
 
-	builder.dateRange(fromDate, toDate);
+	builder.dateRange(laterOf(fromDate, contentKeptFrom ?? undefined), toDate);
 
 	if (source) {
 		builder.source(source);
@@ -227,4 +231,10 @@ export function buildWhereConditions(
 	}
 
 	return builder.build();
+}
+
+function laterOf(a?: Date, b?: Date): Date | undefined {
+	if (!a) return b;
+	if (!b) return a;
+	return a.getTime() >= b.getTime() ? a : b;
 }
