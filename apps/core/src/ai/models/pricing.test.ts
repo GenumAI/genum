@@ -1,5 +1,6 @@
 import { describe, it, expect, afterEach, vi } from "vitest";
 import { AiVendor } from "@/prisma";
+import { longContextPricing } from "./builder";
 import { getEffectivePrices, withCachePrices } from "./pricing";
 import { ALL_MODELS, isDeepSeekPeak } from "./vendors";
 
@@ -183,5 +184,53 @@ describe("withCachePrices", () => {
 		expect(
 			withCachePrices({ vendor: AiVendor.CUSTOM_OPENAI_COMPATIBLE, name: "some-custom-model" }),
 		).toMatchObject({ cacheReadPrice: null, cacheWritePrice: null });
+	});
+});
+
+describe("price context", () => {
+	afterEach(() => {
+		vi.useRealTimers();
+	});
+
+	it("bills the long-context tier only above the threshold", () => {
+		const modifier = longContextPricing(
+			{ prompt: 0.1, completion: 0.5, cacheRead: 0.01, cacheWrite: 0.125 },
+			272_000,
+			{ prompt: 2, completion: 1.5 },
+		);
+
+		expect(modifier({ at: new Date(), inputTokens: 272_000 })).toEqual({
+			prompt: 0.1,
+			completion: 0.5,
+			cacheRead: 0.01,
+			cacheWrite: 0.125,
+		});
+		expect(modifier({ at: new Date(), inputTokens: 272_001 })).toEqual({
+			prompt: 0.2,
+			completion: 0.75,
+			cacheRead: 0.02,
+			cacheWrite: 0.25,
+		});
+	});
+
+	it("keeps time-of-day pricing independent of tokens", () => {
+		const peak = new Date(`${MONDAY}T02:30:00Z`);
+		const model = row(AiVendor.DEEPSEEK, "deepseek-v4-pro", 1.32, 3.96);
+
+		expect(getEffectivePrices(model, { at: peak, inputTokens: 1_000 })).toEqual(
+			getEffectivePrices(model, { at: peak, inputTokens: 500_000 }),
+		);
+		expect(getEffectivePrices(model, { at: peak, inputTokens: 1_000 }).prompt).toBe(1.32);
+	});
+
+	it("defaults a missing context to now and zero tokens", () => {
+		at(MONDAY, "18:00:00");
+
+		expect(getEffectivePrices(row(AiVendor.DEEPSEEK, "deepseek-v4-pro", 1.32, 3.96))).toEqual({
+			prompt: 0.66,
+			completion: 1.98,
+			cacheRead: 0.022,
+			cacheWrite: 0.66,
+		});
 	});
 });

@@ -249,7 +249,10 @@ export async function runPrompt(data: runPromptParams) {
 			completion.tokens,
 			// Most models bill at the price stored on the model; some (DeepSeek) vary it by
 			// time of day, so resolve the effective price at the moment the run is billed.
-			getEffectivePrices(model),
+			getEffectivePrices(model, {
+				at: new Date(),
+				inputTokens: completion.tokens.prompt,
+			}),
 		);
 
 		if (quotaUsed) {

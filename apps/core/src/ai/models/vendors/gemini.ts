@@ -17,7 +17,7 @@ const FLASH_PROMO: ListedPrices = { prompt: 0.75, completion: 3.75, cacheRead: 0
 const FLASH_STANDARD: ListedPrices = { prompt: 1.5, completion: 7.5, cacheRead: 0.15 };
 
 function untilThenAfter(at: Date, until: ListedPrices, after: ListedPrices): PriceModifier {
-	return () => (Date.now() < at.getTime() ? until : after);
+	return (ctx) => (ctx.at.getTime() < at.getTime() ? until : after);
 }
 
 /**

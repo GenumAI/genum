@@ -33,7 +33,7 @@ export function isDeepSeekPeak(at: Date): boolean {
 
 /** Bills at `peak` during DeepSeek's peak windows and at `offPeak` the rest of the time. */
 function timeOfDayPricing(peak: ListedPrices, offPeak: ListedPrices): PriceModifier {
-	return () => (isDeepSeekPeak(new Date()) ? peak : offPeak);
+	return (ctx) => (isDeepSeekPeak(ctx.at) ? peak : offPeak);
 }
 
 /**
