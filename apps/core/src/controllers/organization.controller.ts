@@ -164,8 +164,9 @@ export class OrganizationController {
 		const metadata = req.genumMeta.ids;
 		const projectId = numberSchema.parse(req.params.projectId);
 
-		// check if project is not initial
-		const project = await db.project.getProjectByID(projectId);
+		// Scoped to the caller's organization: another organization's project is answered
+		// exactly like one that does not exist.
+		const project = await db.project.getOrganizationProject(metadata.orgID, projectId);
 		if (!project) {
 			res.status(404).json({ error: "Project not found" });
 			return;

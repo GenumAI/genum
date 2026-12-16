@@ -15,6 +15,11 @@ vi.mock("@/database/db", () => ({
 			getMemberByEmail: vi.fn(),
 			inviteMember: vi.fn(),
 		},
+		project: {
+			getOrganizationProject: vi.fn(),
+			getProjectByID: vi.fn(),
+			deleteProject: vi.fn(),
+		},
 		providerKeys: {
 			getCustomProvider: vi.fn(),
 			getCustomProviderPublic: vi.fn(),
@@ -285,5 +290,53 @@ describe("OrganizationController custom provider", () => {
 		expect(vi.mocked(db.providerKeys.upsertCustomProvider).mock.calls[0][1].key).toBe(
 			"sk-new-secret-1234",
 		);
+	});
+});
+
+describe("OrganizationController.deleteProject", () => {
+	let controller: OrganizationController;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		controller = new OrganizationController();
+	});
+
+	async function del(projectId: number) {
+		const { res, captured } = makeRes();
+		await controller.deleteProject(
+			makeReq(OrganizationRole.ADMIN, { params: { projectId: String(projectId) } }),
+			res,
+		);
+		return captured;
+	}
+
+	it("answers another organization's project exactly like a missing one", async () => {
+		// The scoped lookup returns null for both; an initial project elsewhere must not
+		// surface as "Initial project cannot be deleted".
+		vi.mocked(db.project.getOrganizationProject).mockResolvedValue(null as never);
+		vi.mocked(db.project.getProjectByID).mockResolvedValue({ id: 77, initial: true } as never);
+
+		const foreign = await del(77);
+		const missing = await del(78);
+
+		expect(db.project.getOrganizationProject).toHaveBeenCalledWith(ORG, 77);
+		expect(db.project.getProjectByID).not.toHaveBeenCalled();
+		expect(foreign).toEqual({ statusCode: 404, body: { error: "Project not found" } });
+		expect(missing).toEqual(foreign);
+		expect(db.project.deleteProject).not.toHaveBeenCalled();
+	});
+
+	it("refuses the organization's initial project", async () => {
+		vi.mocked(db.project.getOrganizationProject).mockResolvedValue({ id: 3, initial: true } as never);
+
+		expect((await del(3)).statusCode).toBe(400);
+		expect(db.project.deleteProject).not.toHaveBeenCalled();
+	});
+
+	it("deletes the organization's own project", async () => {
+		vi.mocked(db.project.getOrganizationProject).mockResolvedValue({ id: 4, initial: false } as never);
+
+		expect((await del(4)).statusCode).toBe(200);
+		expect(db.project.deleteProject).toHaveBeenCalledWith(4, ORG);
 	});
 });

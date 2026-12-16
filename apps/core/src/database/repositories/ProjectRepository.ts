@@ -17,6 +17,16 @@ export class ProjectRepository {
 		});
 	}
 
+	/** The project only if it belongs to the organization; null otherwise. */
+	public async getOrganizationProject(orgId: number, projID: number) {
+		return await this.prisma.project.findUnique({
+			where: {
+				id: projID,
+				organizationId: orgId,
+			},
+		});
+	}
+
 	public async getProjectMembers(projID: number) {
 		const project = await this.prisma.project.findUnique({
 			where: { id: projID },
