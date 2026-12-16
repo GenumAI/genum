@@ -18,7 +18,7 @@ import { PromptService } from "@/services/prompt.service";
 import type { FileInput } from "@/services/file.service";
 import { env } from "@/env";
 import { HttpError } from "@/utils/errors";
-import { resolveApiKey } from "@/auth/apiKey";
+import { resolveApiKeyFor } from "@/auth/apiKey";
 import type { PlaceholderDefinition } from "@genum/placeholders";
 
 export class ApiV1Controller {
@@ -33,7 +33,7 @@ export class ApiV1Controller {
 	private async verifyRequest(req: Request) {
 		// Moved to `@/auth/apiKey` so OTLP ingest authenticates through the same code
 		// rather than a second copy of it. Status codes and messages are unchanged.
-		return resolveApiKey(req.headers.authorization);
+		return resolveApiKeyFor(req);
 	}
 
 	private parseApiFiles(files: { fileName: string; contentType: string; base64: string }[]) {
