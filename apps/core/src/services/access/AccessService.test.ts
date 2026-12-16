@@ -204,7 +204,7 @@ describe("AccessService", () => {
 
 				await expect(
 					getApiKeyByQuota(quotaOf(0), mockOrgId, mockVendor),
-				).rejects.toThrow(`User API key not found for ${mockVendor}`);
+				).rejects.toThrow(`No ${mockVendor} API key: this organization's Genum quota is used up and it has no ${mockVendor} key of its own. Add one in the organization settings.`);
 			});
 
 			it("treats an empty stored key as missing once quota is spent", async () => {
@@ -225,7 +225,8 @@ describe("AccessService", () => {
 				).rejects.toMatchObject({
 					name: "ProviderKeyMissingError",
 					keyOwner: "org",
-					message: `User API key not found for ${mockVendor}`,
+					statusCode: 400,
+					message: `No ${mockVendor} API key: this organization's Genum quota is used up and it has no ${mockVendor} key of its own. Add one in the organization settings.`,
 				});
 			});
 
@@ -244,7 +245,8 @@ describe("AccessService", () => {
 					keyOwner: "genum",
 					message: `System API key not found for ${mockVendor}`,
 				});
-				expect(error.statusCode).toBeUndefined();
+				// An operator fault, not the caller's: errorHandler answers 500 and reports it.
+				expect(error.statusCode).toBe(500);
 			});
 
 			it("should return system API key when balance is positive", async () => {

@@ -7,16 +7,22 @@ import { noticeQuotaInBackground } from "@/services/quota/send";
 
 /**
  * No usable provider key exists for a run. Carries whose key was missing so the failure
- * can be routed. Deliberately has no `statusCode`: `errorHandler` still answers 500, as it
- * did when this was a plain `Error`.
+ * can be routed, and the status `errorHandler` answers with:
+ * - `org`: the organization's quota is spent and it has no key of its own. The caller can
+ *   fix that by adding one, so it is a 400 and stays out of Sentry.
+ * - `genum`: Genum's own system key is not configured. That is an operator fault, so it
+ *   stays a 500 and is reported.
  */
 export class ProviderKeyMissingError extends Error {
+	readonly statusCode: number;
+
 	constructor(
 		message: string,
 		readonly keyOwner: KeyOwner,
 	) {
 		super(message);
 		this.name = "ProviderKeyMissingError";
+		this.statusCode = keyOwner === KeyOwner.org ? 400 : 500;
 	}
 }
 
@@ -98,7 +104,10 @@ export async function getApiKeyByQuota(quota: OrganizationQuota, orgId: number, 
 		noticeQuotaInBackground({ ...quota });
 		const userApiKey = await db.providerKeys.getOrganizationApiKey(orgId, vendor);
 		if (!userApiKey?.key) {
-			throw new ProviderKeyMissingError(`User API key not found for ${vendor}`, KeyOwner.org);
+			throw new ProviderKeyMissingError(
+				`No ${vendor} API key: this organization's Genum quota is used up and it has no ${vendor} key of its own. Add one in the organization settings.`,
+				KeyOwner.org,
+			);
 		}
 		return { apiKey: userApiKey, quotaUsed: false, keyOwner: KeyOwner.org };
 	}

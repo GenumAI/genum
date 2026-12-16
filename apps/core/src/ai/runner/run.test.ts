@@ -266,7 +266,7 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 			const err = await runPrompt(params()).catch((e) => e);
 
 			expect(err).toBeInstanceOf(ProviderKeyMissingError);
-			expect(err.statusCode).toBeUndefined(); // errorHandler still answers 500
+			expect(err.statusCode).toBe(500); // an operator fault: errorHandler answers 500
 			expect(logUsage).toHaveBeenCalledTimes(1);
 			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
 				log_lvl: "ERROR",
@@ -274,6 +274,28 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 				error_kind: "no_provider_key",
 				key_owner: "genum",
 				description: "System API key not found for OPENAI",
+			});
+			expect(generateOpenAI).not.toHaveBeenCalled();
+		});
+
+		it("logs an organization's missing key as no_provider_key owned by org and rethrows the same 400", async () => {
+			const missing = new ProviderKeyMissingError(
+				"No OPENAI API key: this organization's Genum quota is used up and it has no OPENAI key of its own. Add one in the organization settings.",
+				KeyOwner.org,
+			);
+			vi.mocked(getApiKeyByQuota).mockRejectedValue(missing);
+
+			const err = await runPrompt(params()).catch((e) => e);
+
+			expect(err).toBe(missing);
+			expect(err.statusCode).toBe(400);
+			expect(logUsage).toHaveBeenCalledTimes(1);
+			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
+				log_lvl: "ERROR",
+				log_type: "pre",
+				error_kind: "no_provider_key",
+				key_owner: "org",
+				description: missing.message,
 			});
 			expect(generateOpenAI).not.toHaveBeenCalled();
 		});
@@ -297,7 +319,10 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 			} as never);
 			vi.mocked(db.providerKeys.getApiKeyById).mockResolvedValue(null as never);
 
-			await expect(runPrompt(params())).rejects.toThrow("Custom provider API key not found");
+			await expect(runPrompt(params())).rejects.toMatchObject({
+				statusCode: 400,
+				message: "Custom provider API key not found",
+			});
 
 			expect(vi.mocked(logUsage).mock.calls[0][0]).toMatchObject({
 				error_kind: "no_provider_key",
