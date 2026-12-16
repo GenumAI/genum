@@ -18,7 +18,7 @@ import type { ColumnTtl } from "./plan";
 
 const LOGS = CLICKHOUSE_TABLES.LOGS;
 const SPANS = CLICKHOUSE_TABLES.TRACE_SPANS;
-const ours = (days: number) => `timestamp + toIntervalDay(${days})`;
+const ours = (days: number) => `toDateTime(timestamp) + toIntervalDay(${days})`;
 
 /** A ClickHouse whose columns are mutable, so a second run sees what the first one set. */
 function fakeClickhouse(initialTtl: string) {
@@ -41,7 +41,7 @@ function fakeClickhouse(initialTtl: string) {
 		// Applies the statement the way 25.10 reads it back, so the post-ALTER check sees it.
 		alter: vi.fn<RetentionClickhouse["alter"]>(async (sql) => {
 			const table = /^ALTER TABLE `[^`]+`\.`([^`]+)`/.exec(sql)?.[1] ?? "";
-			for (const m of sql.matchAll(/MODIFY COLUMN `([^`]+)` (?:.*? TTL timestamp \+ INTERVAL (\d+) DAY|REMOVE TTL)/g)) {
+			for (const m of sql.matchAll(/MODIFY COLUMN `([^`]+)` (?:.*? TTL toDateTime\(timestamp\) \+ INTERVAL (\d+) DAY|REMOVE TTL)/g)) {
 				const col = tables[table].find((c) => c.name === m[1]);
 				if (col) col.ttl = m[2] ? ours(Number(m[2])) : "";
 			}
