@@ -39,8 +39,13 @@ export type TablePlan = {
 	extras: Record<string, string>;
 };
 
-/** ClickHouse normalizes our `timestamp + INTERVAL N DAY` to this on read-back (25.10). */
-const OURS = /^timestamp \+ toIntervalDay\((\d+)\)$/;
+/**
+ * How ClickHouse reads back the TTL this job writes. `toDateTime(timestamp) + INTERVAL N DAY`
+ * reads back as the first form. The second is what 1.14.0 wrote (bare `timestamp`, a
+ * DateTime64(3)): 25.10 accepts it, older servers refuse it with BAD_TTL_EXPRESSION. Both are
+ * ours, so an instance that took the old form is not rewritten.
+ */
+const OURS = /^(?:toDateTime\(timestamp\)|timestamp) \+ toIntervalDay\((\d+)\)$/;
 
 export function parseTtlDays(expr: string): number | null | "foreign" {
 	if (expr === "") return null;
@@ -151,7 +156,7 @@ export function buildAlterSql(db: string, plan: TablePlan, desired: number | nul
 				);
 			}
 			clauses.push(
-				`MODIFY COLUMN ${quote(name)} ${type} TTL timestamp + INTERVAL ${desired} DAY`,
+				`MODIFY COLUMN ${quote(name)} ${type} TTL toDateTime(timestamp) + INTERVAL ${desired} DAY`,
 			);
 		}
 	}

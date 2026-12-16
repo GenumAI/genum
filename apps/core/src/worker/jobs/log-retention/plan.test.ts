@@ -16,7 +16,7 @@ import {
 } from "./plan";
 
 const LOGS = CLICKHOUSE_TABLES.LOGS;
-const ours = (days: number) => `timestamp + toIntervalDay(${days})`;
+const ours = (days: number) => `toDateTime(timestamp) + toIntervalDay(${days})`;
 
 const TYPES: Record<string, string> = {
 	in: "String",
@@ -51,8 +51,14 @@ describe("CONTENT_COLUMNS", () => {
 describe("parseTtlDays", () => {
 	it("reads none, ours and foreign", () => {
 		expect(parseTtlDays("")).toBeNull();
-		expect(parseTtlDays("timestamp + toIntervalDay(30)")).toBe(30);
+		expect(parseTtlDays("toDateTime(timestamp) + toIntervalDay(30)")).toBe(30);
 		expect(parseTtlDays("toDateTime(timestamp) + toIntervalMonth(1)")).toBe("foreign");
+	});
+
+	// 1.14.0 wrote the bare DateTime64 form, which only 25.10 accepts: an instance that took it
+	// must read as ours, or the next run would rewrite every column and queue a full MATERIALIZE.
+	it("reads the form 1.14.0 wrote as ours", () => {
+		expect(parseTtlDays("timestamp + toIntervalDay(30)")).toBe(30);
 	});
 });
 
@@ -112,14 +118,14 @@ describe("buildAlterSql", () => {
 		const plan = planTable(LOGS, logsColumns((n) => (n === "in" || n === "out" ? "" : ours(30))), 30);
 		expect(plan.set).toEqual(["in", "out"]);
 		expect(buildAlterSql("lr", plan, 30)).toBe(
-			"ALTER TABLE `lr`.`logs` MODIFY COLUMN `in` String TTL timestamp + INTERVAL 30 DAY, MODIFY COLUMN `out` String TTL timestamp + INTERVAL 30 DAY",
+			"ALTER TABLE `lr`.`logs` MODIFY COLUMN `in` String TTL toDateTime(timestamp) + INTERVAL 30 DAY, MODIFY COLUMN `out` String TTL toDateTime(timestamp) + INTERVAL 30 DAY",
 		);
 	});
 
 	it("restates Nullable and Map types verbatim", () => {
 		const plan = planTable(LOGS, logsColumns((n) => (n === "placeholders" || n === "description" ? "" : ours(7))), 7);
 		expect(buildAlterSql("lr", plan, 7)).toBe(
-			"ALTER TABLE `lr`.`logs` MODIFY COLUMN `description` Nullable(String) TTL timestamp + INTERVAL 7 DAY, MODIFY COLUMN `placeholders` Map(LowCardinality(String), String) TTL timestamp + INTERVAL 7 DAY",
+			"ALTER TABLE `lr`.`logs` MODIFY COLUMN `description` Nullable(String) TTL toDateTime(timestamp) + INTERVAL 7 DAY, MODIFY COLUMN `placeholders` Map(LowCardinality(String), String) TTL toDateTime(timestamp) + INTERVAL 7 DAY",
 		);
 	});
 
