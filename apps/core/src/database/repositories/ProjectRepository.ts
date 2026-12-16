@@ -270,20 +270,20 @@ export class ProjectRepository {
 		// public key is first 8 and last 8 characters of the key
 		const publicKey = `${key.slice(0, 5)}...${key.slice(-5)}`;
 
-		return await this.prisma.projectApiKey.create({
+		const created = await this.prisma.projectApiKey.create({
 			data: {
 				name,
-				// The plaintext is still written so that a rollback to the previous release,
-				// which looks keys up by it, keeps authenticating this key. Dropped next release.
-				key,
 				keyHash: hashApiKey(key),
 				publicKey,
 				projectId,
 				authorId: userId,
 			},
-			// The creator gets the full key once, as before; the hash is nobody's business.
+			// The hash is nobody's business.
 			omit: { keyHash: true },
 		});
+		// The creator gets the full key once, as before. Only the hash is stored, so it comes
+		// from the value generated above: after this response it cannot be recovered.
+		return { ...created, key };
 	}
 
 	/** Scoped to the project on purpose: an unscoped delete is a cross-tenant IDOR. */
@@ -305,11 +305,11 @@ export class ProjectRepository {
 		});
 	}
 
-	/** By hash only. There is deliberately no fallback to the plaintext column. */
+	/** By hash only: the plaintext is not stored. */
 	public async getProjectApiKeyByToken(token: string) {
 		return await this.prisma.projectApiKey.findUnique({
 			where: { keyHash: hashApiKey(token) },
-			omit: { key: true, keyHash: true },
+			omit: { keyHash: true },
 		});
 	}
 

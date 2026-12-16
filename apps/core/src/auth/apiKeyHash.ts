@@ -10,7 +10,8 @@ import { createHash } from "node:crypto";
  *
  * It must stay byte-identical to the backfill in the `hash_project_api_keys` migration,
  * `encode(sha256(convert_to("key", 'UTF8')), 'hex')` -- keys created before that migration
- * are found only because the two agree.
+ * are found only because the two agree. The plaintext column is gone since
+ * `drop_plaintext_project_api_keys`, so a change here strands every existing key for good.
  */
 export function hashApiKey(token: string): string {
 	return createHash("sha256").update(token, "utf8").digest("hex");
