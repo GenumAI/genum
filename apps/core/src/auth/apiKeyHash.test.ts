@@ -16,7 +16,7 @@ describe("hashApiKey", () => {
 	});
 
 	it("hashes the UTF-8 bytes, as the migration's convert_to(key, 'UTF8') does", () => {
-		const token = "jörg-ключ";
+		const token = "ü-ключ";
 		expect(hashApiKey(token)).toBe(
 			createHash("sha256").update(Buffer.from(token, "utf8")).digest("hex"),
 		);
