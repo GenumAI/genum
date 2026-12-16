@@ -1,0 +1,190 @@
+import { describe, it, expect, vi, beforeEach } from "vitest";
+import type { Request, Response } from "express";
+
+vi.mock("@/env", () => ({
+	env: { FRONTEND_URL: "https://lab.genum.ai", INSTANCE_TYPE: "local" },
+}));
+
+vi.mock("@/database/db", () => ({
+	db: {
+		organization: {
+			getMemberById: vi.fn(),
+			getOrganizationOwners: vi.fn(),
+			updateMemberRole: vi.fn(),
+			deleteMember: vi.fn(),
+			getMemberByEmail: vi.fn(),
+			inviteMember: vi.fn(),
+		},
+	},
+}));
+
+vi.mock("@/services/webhooks/webhooks", () => ({
+	webhooks: { sendEmail: vi.fn() },
+}));
+
+import { db } from "@/database/db";
+import { OrganizationRole } from "@/prisma";
+import { OrganizationController } from "./organization.controller";
+import { canAssignOrgRole, canManageOrgMember } from "@/auth/org-role-policy";
+
+const ORG = 1;
+const ACTOR_USER = 5;
+const ACTOR_MEMBER = 50;
+const OTHER_USER = 6;
+const OTHER_MEMBER = 60;
+
+function makeReq(actorRole: OrganizationRole, overrides: Record<string, unknown> = {}): Request {
+	return {
+		params: {},
+		body: {},
+		genumMeta: {
+			ids: { userID: ACTOR_USER, orgID: ORG },
+			organizationMember: { id: ACTOR_MEMBER, userId: ACTOR_USER, role: actorRole },
+			organization: { id: ORG, name: "Acme" },
+		},
+		...overrides,
+	} as unknown as Request;
+}
+
+function makeRes() {
+	const captured: { statusCode: number; body: unknown } = { statusCode: 0, body: undefined };
+	const res = {
+		status(code: number) {
+			captured.statusCode = code;
+			return this;
+		},
+		json(payload: unknown) {
+			captured.body = payload;
+			return this;
+		},
+	};
+	return { res: res as unknown as Response, captured };
+}
+
+function member(id: number, userId: number, role: OrganizationRole) {
+	return { id, userId, organizationId: ORG, role };
+}
+
+describe("org role policy", () => {
+	const { READER, ADMIN, OWNER } = OrganizationRole;
+	it.each([
+		[READER, READER, true],
+		[READER, ADMIN, false],
+		[ADMIN, READER, true],
+		[ADMIN, ADMIN, true],
+		[ADMIN, OWNER, false],
+		[OWNER, OWNER, true],
+	])("actor %s assigning %s -> %s", (actor, role, ok) => {
+		expect(canAssignOrgRole(actor, role)).toBe(ok);
+		expect(canManageOrgMember(actor, role)).toBe(ok);
+	});
+});
+
+describe("OrganizationController member management", () => {
+	let controller: OrganizationController;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		controller = new OrganizationController();
+		vi.mocked(db.organization.updateMemberRole).mockImplementation(
+			async (id: number, role: OrganizationRole) => ({ id, role }) as never,
+		);
+		vi.mocked(db.organization.getOrganizationOwners).mockResolvedValue([{}, {}] as never);
+		// side effects touch other repositories; they are not under test here
+		vi.spyOn(
+			(controller as unknown as { organizationService: { updateMemberRoleSideEffects: () => unknown } })
+				.organizationService,
+			"updateMemberRoleSideEffects",
+		).mockResolvedValue(undefined);
+		vi.spyOn(
+			(controller as unknown as { projectService: { removeUserFromAllProjects: () => unknown } })
+				.projectService,
+			"removeUserFromAllProjects",
+		).mockResolvedValue(undefined);
+	});
+
+	async function changeRole(actor: OrganizationRole, target: ReturnType<typeof member>, role: string) {
+		vi.mocked(db.organization.getMemberById).mockResolvedValue(target as never);
+		const { res, captured } = makeRes();
+		await controller.updateMemberRole(
+			makeReq(actor, { params: { memberId: String(target.id) }, body: { role } }),
+			res,
+		);
+		return captured;
+	}
+
+	async function remove(actor: OrganizationRole, target: ReturnType<typeof member>) {
+		vi.mocked(db.organization.getMemberById).mockResolvedValue(target as never);
+		const { res, captured } = makeRes();
+		await controller.deleteMember(makeReq(actor, { params: { memberId: String(target.id) } }), res);
+		return captured;
+	}
+
+	async function invite(actor: OrganizationRole, role: string) {
+		vi.mocked(db.organization.getMemberByEmail).mockResolvedValue(null as never);
+		vi.mocked(db.organization.inviteMember).mockResolvedValue({ token: "t" } as never);
+		const { res, captured } = makeRes();
+		await controller.inviteMember(makeReq(actor, { body: { email: "new@example.com", role } }), res);
+		return captured;
+	}
+
+	it("refuses an ADMIN making themself OWNER", async () => {
+		const self = member(ACTOR_MEMBER, ACTOR_USER, OrganizationRole.ADMIN);
+		const r = await changeRole(OrganizationRole.ADMIN, self, "OWNER");
+		expect(r.statusCode).toBe(403);
+		expect(db.organization.updateMemberRole).not.toHaveBeenCalled();
+	});
+
+	it("refuses an ADMIN promoting another member to OWNER", async () => {
+		const other = member(OTHER_MEMBER, OTHER_USER, OrganizationRole.READER);
+		const r = await changeRole(OrganizationRole.ADMIN, other, "OWNER");
+		expect(r.statusCode).toBe(403);
+		expect(db.organization.updateMemberRole).not.toHaveBeenCalled();
+	});
+
+	it("refuses an ADMIN demoting an OWNER", async () => {
+		const owner = member(OTHER_MEMBER, OTHER_USER, OrganizationRole.OWNER);
+		const r = await changeRole(OrganizationRole.ADMIN, owner, "READER");
+		expect(r.statusCode).toBe(403);
+		expect(db.organization.updateMemberRole).not.toHaveBeenCalled();
+	});
+
+	it("refuses an ADMIN removing an OWNER", async () => {
+		const owner = member(OTHER_MEMBER, OTHER_USER, OrganizationRole.OWNER);
+		const r = await remove(OrganizationRole.ADMIN, owner);
+		expect(r.statusCode).toBe(403);
+		expect(db.organization.deleteMember).not.toHaveBeenCalled();
+	});
+
+	it("refuses an ADMIN inviting an OWNER", async () => {
+		const r = await invite(OrganizationRole.ADMIN, "OWNER");
+		expect(r.statusCode).toBe(403);
+		expect(db.organization.inviteMember).not.toHaveBeenCalled();
+	});
+
+	it("lets an ADMIN manage a READER", async () => {
+		const reader = member(OTHER_MEMBER, OTHER_USER, OrganizationRole.READER);
+		expect((await changeRole(OrganizationRole.ADMIN, reader, "ADMIN")).statusCode).toBe(200);
+		expect(db.organization.updateMemberRole).toHaveBeenCalledWith(OTHER_MEMBER, "ADMIN");
+		expect((await remove(OrganizationRole.ADMIN, reader)).statusCode).toBe(200);
+		expect(db.organization.deleteMember).toHaveBeenCalledWith(OTHER_MEMBER);
+		expect((await invite(OrganizationRole.ADMIN, "ADMIN")).statusCode).toBe(200);
+	});
+
+	it("lets an OWNER grant OWNER, demote and remove an OWNER, and invite an OWNER", async () => {
+		const admin = member(OTHER_MEMBER, OTHER_USER, OrganizationRole.ADMIN);
+		expect((await changeRole(OrganizationRole.OWNER, admin, "OWNER")).statusCode).toBe(200);
+		const owner = member(OTHER_MEMBER, OTHER_USER, OrganizationRole.OWNER);
+		expect((await changeRole(OrganizationRole.OWNER, owner, "READER")).statusCode).toBe(200);
+		expect((await remove(OrganizationRole.OWNER, owner)).statusCode).toBe(200);
+		expect((await invite(OrganizationRole.OWNER, "OWNER")).statusCode).toBe(200);
+	});
+
+	it("keeps the last-owner rule for an OWNER", async () => {
+		vi.mocked(db.organization.getOrganizationOwners).mockResolvedValue([{}] as never);
+		const self = member(ACTOR_MEMBER, ACTOR_USER, OrganizationRole.OWNER);
+		const r = await changeRole(OrganizationRole.OWNER, self, "ADMIN");
+		expect(r.statusCode).toBe(400);
+		expect(db.organization.updateMemberRole).not.toHaveBeenCalled();
+	});
+});

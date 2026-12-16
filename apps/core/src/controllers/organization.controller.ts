@@ -25,6 +25,7 @@ import {
 import { PromptService } from "@/services/prompt.service";
 import { ProjectService } from "@/services/project.service";
 import { listOpenAICompatibleModels, testProviderConnection } from "@/ai/providers/openai/models";
+import { canAssignOrgRole, canManageOrgMember } from "@/auth/org-role-policy";
 
 export class OrganizationController {
 	private readonly organizationService: OrganizationService;
@@ -112,6 +113,18 @@ export class OrganizationController {
 			return;
 		}
 
+		const actorRole = req.genumMeta.organizationMember.role;
+		if (!canManageOrgMember(actorRole, member.role)) {
+			res.status(403).json({
+				error: "You cannot change the role of a member whose role is higher than yours",
+			});
+			return;
+		}
+		if (!canAssignOrgRole(actorRole, newRole)) {
+			res.status(403).json({ error: "You cannot assign a role higher than your own" });
+			return;
+		}
+
 		if (member.role === OrganizationRole.OWNER && newRole !== OrganizationRole.OWNER) {
 			const owners = await db.organization.getOrganizationOwners(metadata.orgID);
 			if (owners.length <= 1) {
@@ -163,6 +176,13 @@ export class OrganizationController {
 			return;
 		}
 
+		if (!canManageOrgMember(req.genumMeta.organizationMember.role, member.role)) {
+			res.status(403).json({
+				error: "You cannot remove a member whose role is higher than yours",
+			});
+			return;
+		}
+
 		if (member.role === OrganizationRole.OWNER) {
 			const owners = await db.organization.getOrganizationOwners(metadata.orgID);
 			if (owners.length <= 1) {
@@ -181,6 +201,13 @@ export class OrganizationController {
 		const metadata = req.genumMeta.ids;
 		const { email, role } = OrganizationMemberInviteSchema.parse(req.body);
 		const org = req.genumMeta.organization;
+
+		if (!canAssignOrgRole(req.genumMeta.organizationMember.role, role)) {
+			res.status(403).json({
+				error: "You cannot invite a member with a role higher than your own",
+			});
+			return;
+		}
 
 		const { invitation, inviteUrl } = await this.organizationService.createMemberInvitation(
 			metadata.orgID,
