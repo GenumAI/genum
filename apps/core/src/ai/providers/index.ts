@@ -14,6 +14,8 @@ export type ProviderRequest = {
 	parameters: ModelConfigParameters;
 	files?: FileInput[];
 	baseUrl?: string; // For custom OpenAI-compatible providers
+	/** Connection-checked fetch for a custom provider on cloud (see utils/egress). */
+	fetch?: (input: string | URL | Request, init?: RequestInit) => Promise<Response>;
 	messages?: ConversationMessage[];
 };
 

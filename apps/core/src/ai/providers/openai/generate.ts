@@ -11,6 +11,7 @@ export async function generateOpenAI(request: ProviderRequest): Promise<Provider
 		baseURL: request.baseUrl, // Support custom OpenAI-compatible providers
 		timeout: 600_000,
 		maxRetries: 5,
+		fetch: request.fetch, // address-checked fetch for a custom provider on cloud
 	});
 
 	const response = await openai.responses.create({

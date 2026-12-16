@@ -25,6 +25,25 @@ import {
 import { PromptService } from "@/services/prompt.service";
 import { ProjectService } from "@/services/project.service";
 import { listOpenAICompatibleModels, testProviderConnection } from "@/ai/providers/openai/models";
+import { canAssignOrgRole, canManageOrgMember } from "@/auth/org-role-policy";
+import {
+	assertCustomEndpointAllowed,
+	CustomEndpointRejectedError,
+} from "@/utils/egress/custom-endpoint";
+
+/** Answers 400 and returns false when a custom provider URL may not be used on this instance. */
+async function customEndpointAllowed(res: Response, baseUrl: string): Promise<boolean> {
+	try {
+		await assertCustomEndpointAllowed(baseUrl);
+		return true;
+	} catch (e) {
+		if (e instanceof CustomEndpointRejectedError) {
+			res.status(400).json({ success: false, error: e.message });
+			return false;
+		}
+		throw e;
+	}
+}
 
 export class OrganizationController {
 	private readonly organizationService: OrganizationService;
@@ -112,6 +131,18 @@ export class OrganizationController {
 			return;
 		}
 
+		const actorRole = req.genumMeta.organizationMember.role;
+		if (!canManageOrgMember(actorRole, member.role)) {
+			res.status(403).json({
+				error: "You cannot change the role of a member whose role is higher than yours",
+			});
+			return;
+		}
+		if (!canAssignOrgRole(actorRole, newRole)) {
+			res.status(403).json({ error: "You cannot assign a role higher than your own" });
+			return;
+		}
+
 		if (member.role === OrganizationRole.OWNER && newRole !== OrganizationRole.OWNER) {
 			const owners = await db.organization.getOrganizationOwners(metadata.orgID);
 			if (owners.length <= 1) {
@@ -163,6 +194,13 @@ export class OrganizationController {
 			return;
 		}
 
+		if (!canManageOrgMember(req.genumMeta.organizationMember.role, member.role)) {
+			res.status(403).json({
+				error: "You cannot remove a member whose role is higher than yours",
+			});
+			return;
+		}
+
 		if (member.role === OrganizationRole.OWNER) {
 			const owners = await db.organization.getOrganizationOwners(metadata.orgID);
 			if (owners.length <= 1) {
@@ -181,6 +219,13 @@ export class OrganizationController {
 		const metadata = req.genumMeta.ids;
 		const { email, role } = OrganizationMemberInviteSchema.parse(req.body);
 		const org = req.genumMeta.organization;
+
+		if (!canAssignOrgRole(req.genumMeta.organizationMember.role, role)) {
+			res.status(403).json({
+				error: "You cannot invite a member with a role higher than your own",
+			});
+			return;
+		}
 
 		const { invitation, inviteUrl } = await this.organizationService.createMemberInvitation(
 			metadata.orgID,
@@ -320,6 +365,7 @@ export class OrganizationController {
 	 */
 	public async testCustomProviderConnection(req: Request, res: Response) {
 		const { apiKey, baseUrl } = TestProviderConnectionSchema.parse(req.body);
+		if (!(await customEndpointAllowed(res, baseUrl))) return;
 
 		const isConnected = await testProviderConnection(apiKey, baseUrl);
 
@@ -347,6 +393,7 @@ export class OrganizationController {
 	public async upsertCustomProvider(req: Request, res: Response) {
 		const metadata = req.genumMeta.ids;
 		const data = CustomProviderApiKeyCreateSchema.parse(req.body);
+		if (!(await customEndpointAllowed(res, data.baseUrl))) return;
 
 		// Test connection first
 		const isConnected = await testProviderConnection(data.key || "", data.baseUrl);
@@ -458,6 +505,8 @@ export class OrganizationController {
 			const provider = await this.organizationService.getValidatedCustomProvider(
 				metadata.orgID,
 			);
+
+			if (!(await customEndpointAllowed(res, provider.baseUrl))) return;
 
 			// Fetch models from provider
 			const result = await listOpenAICompatibleModels(provider.key, provider.baseUrl);

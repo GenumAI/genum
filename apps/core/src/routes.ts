@@ -15,6 +15,7 @@ import { createSystemRouter } from "./routers/SystemRouter";
 import { createMailServiceRouter } from "./routers/MailServiceRouter";
 import { createOtlpRouter } from "./routers/OtlpRouter";
 import { isLocalInstance } from "@/utils/env";
+import { largeJsonBody } from "./middleware/body-limits";
 
 export function setupRoutes(app: Express): void {
 	const w = createAuthMiddleware();
@@ -42,12 +43,16 @@ export function setupRoutes(app: Express): void {
 
 	// secure only
 	app.use(checkJwt); // check jwt token
+	// Large JSON bodies are parsed only here, once the caller is authenticated and a
+	// member of the project (see middleware/body-limits). Every other route below already
+	// had its body parsed with the small default limit.
+	const large = largeJsonBody();
 	app.use(`/user`, ...w.context("user"), createUserRouter());
-	app.use(`/prompts`, ...w.context("project"), createPromptsRouter());
-	app.use(`/testcases`, ...w.context("project"), createTestcasesRouter());
+	app.use(`/prompts`, ...w.context("project"), ...large, createPromptsRouter());
+	app.use(`/testcases`, ...w.context("project"), ...large, createTestcasesRouter());
 	app.use(`/organization`, ...w.context("org"), createOrganizationRouter());
 	app.use(`/project`, ...w.context("project"), createProjectRouter());
-	app.use(`/helpers`, ...w.context("project"), createHelpersRouter());
+	app.use(`/helpers`, ...w.context("project"), ...large, createHelpersRouter());
 	app.use(`/files`, ...w.context("project"), createFileRouter());
 	app.use(`/system`, ...w.context("user"), w.requireSystemUser, createSystemRouter());
 }

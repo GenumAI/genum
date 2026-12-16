@@ -3,7 +3,7 @@ import { env } from "./env";
 import express from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
-import { requestLog } from "./utils/request-log";
+import { installBodyParsers, logSmallBodyRequest } from "./middleware/body-limits";
 import { requestTiming } from "./middleware/request-timing";
 import {
 	createApiRateLimiter,
@@ -46,23 +46,11 @@ app.use("/auth/local/register", credentialLimiter);
 app.use("/api/v1", createApiRateLimiter());
 app.use(createGlobalRateLimiter());
 
-// The unauthenticated surfaces carry credentials and small JSON documents; only
-// the authenticated routes need the 50 MB cap. The first parser to run wins, so
-// each scoped parser below shrinks the limit for its prefix and the global one
-// then leaves those requests alone.
-app.use("/auth/local", express.json({ limit: "100kb" }));
-app.use("/auth", express.json({ limit: "1mb" }));
-app.use("/admin", express.json({ limit: "1mb" }));
-app.use("/service/mail", express.json({ limit: "1mb" }));
-
-app.use(express.json({ limit: "50mb" })); // Required to parse JSON bodies from requests
+// JSON bodies: small limits everywhere, large ones only after authentication, in routes.ts.
+installBodyParsers(app);
 app.use(cookieParser()); // Required to parse cookies from requests
 
-app.use((req, _res, next) => {
-	// Log request information
-	requestLog(req);
-	next();
-});
+app.use(logSmallBodyRequest);
 
 // setup routes
 setupRoutes(app);

@@ -166,6 +166,19 @@ export class LanguageModelsRepository {
 		});
 	}
 
+	/**
+	 * A model the organization can see: a global model, or a custom model of one of its own
+	 * provider keys. Disabled models are included -- this is visibility, not availability.
+	 */
+	public async getModelByIdForOrg(orgId: number, id: number) {
+		return await this.prisma.languageModel.findFirst({
+			where: {
+				id,
+				OR: [{ apiKeyId: null }, { apiKey: { organizationId: orgId } }],
+			},
+		});
+	}
+
 	public async getLanguageModelById(modelId: number) {
 		return await this.prisma.languageModel.findUnique({
 			where: { id: modelId },

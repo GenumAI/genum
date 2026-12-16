@@ -26,7 +26,8 @@ export class PromptModelsController {
 
 	public async getModelConfig(req: Request, res: Response) {
 		const id = numberSchema.parse(req.params.id);
-		const model = await db.languageModels.getModelById(id);
+		// Another organization's custom model answers exactly like one that does not exist.
+		const model = await db.languageModels.getModelByIdForOrg(req.genumMeta.ids.orgID, id);
 		if (!model) {
 			res.status(404).json({ error: `Model with id ${id} not found` });
 			return;

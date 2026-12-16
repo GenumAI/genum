@@ -1,16 +1,11 @@
 /** biome-ignore-all lint/correctness/noUnusedFunctionParameters: WIP */
 import type { RequestHandler } from "express";
 import { db } from "../database/db";
-import { OrganizationRole, ProjectRole } from "@/prisma";
+import { type OrganizationRole, ProjectRole } from "@/prisma";
 import { isLocalInstance } from "@/utils/env";
+import { ORG_ROLE_RANK } from "./org-role-policy";
 
 export type ContextScope = "user" | "org" | "project";
-
-const ORG_ROLE_RANK: Record<OrganizationRole, number> = {
-	[OrganizationRole.READER]: 0,
-	[OrganizationRole.ADMIN]: 1,
-	[OrganizationRole.OWNER]: 2,
-};
 
 const PROJ_ROLE_RANK: Record<ProjectRole, number> = {
 	[ProjectRole.MEMBER]: 0,

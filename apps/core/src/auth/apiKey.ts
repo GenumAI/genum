@@ -1,3 +1,4 @@
+import type { Request, RequestHandler } from "express";
 import { db } from "@/database/db";
 import { HttpError } from "@/utils/errors";
 import { extractBearerToken } from "@/utils/http";
@@ -34,4 +35,29 @@ export async function resolveApiKey(authorizationHeader: string | undefined) {
 	}
 
 	return { project, key };
+}
+
+type ApiKeyAuth = Awaited<ReturnType<typeof resolveApiKey>>;
+
+/** What `requireApiKey` resolved, so the handler does not look the key up a second time. */
+const resolvedByRequest = new WeakMap<Request, ApiKeyAuth>();
+
+/**
+ * Middleware: authenticates the project API key before anything reads the body, so the
+ * large body parser of `/api/v1` and OTLP ingest only runs for a caller with a valid key.
+ * A refused key is passed to the error handler with its usual status and message.
+ */
+export const requireApiKey: RequestHandler = (req, _res, next) => {
+	resolveApiKey(req.headers.authorization).then(
+		(auth) => {
+			resolvedByRequest.set(req, auth);
+			next();
+		},
+		(error) => next(error),
+	);
+};
+
+/** The key `requireApiKey` resolved for this request, or a fresh lookup when it did not run. */
+export async function resolveApiKeyFor(req: Request): Promise<ApiKeyAuth> {
+	return resolvedByRequest.get(req) ?? resolveApiKey(req.headers.authorization);
 }

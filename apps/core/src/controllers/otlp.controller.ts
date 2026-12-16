@@ -1,6 +1,6 @@
 import type { Request, Response } from "express";
 
-import { resolveApiKey } from "@/auth/apiKey";
+import { resolveApiKeyFor } from "@/auth/apiKey";
 import {
 	getSessionTraceIds,
 	insertSpanRows,
@@ -36,7 +36,7 @@ export class OtlpController {
 	 * retry is exactly what we want.
 	 */
 	public async ingestTraces(req: Request, res: Response): Promise<void> {
-		const { project } = await resolveApiKey(req.headers.authorization);
+		const { project } = await resolveApiKeyFor(req);
 
 		const payload = req.body as OtlpPayload;
 		if (!payload || typeof payload !== "object" || Array.isArray(payload)) {

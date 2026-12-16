@@ -2,6 +2,12 @@ import { storage } from "./storage";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
 import { db } from "@/database/db";
+import {
+	ALLOWED_UPLOAD_DESCRIPTION,
+	contentDisposition,
+	isInlineSafe,
+	resolveUploadContentType,
+} from "./file-types";
 
 export interface FileMetadata {
 	id: string;
@@ -41,29 +47,6 @@ export class FileService {
 	}
 
 	/**
-	 * Validate file type (only images and PDFs allowed)
-	 */
-	private validateFileType(contentType: string, fileName: string): boolean {
-		const allowedImageTypes = [
-			"image/jpeg",
-			"image/jpg",
-			"image/png",
-			"image/gif",
-			"image/webp",
-			"image/svg+xml",
-		];
-		const allowedPdfType = "application/pdf";
-
-		const ext = path.extname(fileName).toLowerCase();
-		const isImage =
-			allowedImageTypes.includes(contentType) ||
-			[".jpg", ".jpeg", ".png", ".gif", ".webp", ".svg"].includes(ext);
-		const isPdf = contentType === allowedPdfType || ext === ".pdf";
-
-		return isImage || isPdf;
-	}
-
-	/**
 	 * Upload a file to S3
 	 */
 	async uploadFile(
@@ -73,9 +56,10 @@ export class FileService {
 		orgId: number,
 		projectId: number,
 	): Promise<FileMetadata> {
-		// Validate file type
-		if (!this.validateFileType(contentType, fileName)) {
-			throw new Error("Only images and PDF files are allowed");
+		// The stored type comes from the allow-list, not from the client.
+		const storedType = resolveUploadContentType(contentType, fileName);
+		if (!storedType) {
+			throw new Error(`Only ${ALLOWED_UPLOAD_DESCRIPTION} are allowed`);
 		}
 
 		// Generate unique key
@@ -85,8 +69,8 @@ export class FileService {
 		await storage.putObject({
 			key,
 			body: buffer,
-			contentType,
-			contentDisposition: `inline; filename="${fileName}"`,
+			contentType: storedType,
+			contentDisposition: contentDisposition("inline", fileName),
 		});
 
 		// Create metadata in database
@@ -94,7 +78,7 @@ export class FileService {
 			key,
 			name: fileName,
 			size: buffer.length,
-			contentType,
+			contentType: storedType,
 			projectId,
 		});
 
@@ -138,7 +122,18 @@ export class FileService {
 			return null;
 		}
 
-		return storage.createSignedReadUrl(metadata.key, { expiresInSeconds });
+		// The response headers are set on the URL, overriding whatever the object was stored
+		// with: files uploaded before the type allow-list existed may carry any type. Only a
+		// raster image or PDF opens inline; anything else downloads as an opaque file.
+		const inline = isInlineSafe(metadata.contentType);
+		return storage.createSignedReadUrl(metadata.key, {
+			expiresInSeconds,
+			responseContentType: inline ? metadata.contentType : "application/octet-stream",
+			responseContentDisposition: contentDisposition(
+				inline ? "inline" : "attachment",
+				metadata.name,
+			),
+		});
 	}
 
 	/**

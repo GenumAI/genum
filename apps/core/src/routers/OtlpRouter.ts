@@ -2,6 +2,8 @@ import { Router } from "express";
 
 import { OtlpController } from "@/controllers/otlp.controller";
 import { asyncHandler } from "@/utils/asyncHandler";
+import { requireApiKey } from "@/auth/apiKey";
+import { largeJsonBody } from "@/middleware/body-limits";
 
 /**
  * OTLP trace ingest, mounted at `/api/public/otel/v1/traces`.
@@ -18,7 +20,14 @@ export function createOtlpRouter(): Router {
 	const router = Router();
 	const controller = new OtlpController();
 
-	router.post("/v1/traces", asyncHandler(controller.ingestTraces.bind(controller)));
+	// The key first, then the body: a span batch can be large, and only a caller with a
+	// valid key gets one parsed (see middleware/body-limits).
+	router.post(
+		"/v1/traces",
+		requireApiKey,
+		...largeJsonBody(),
+		asyncHandler(controller.ingestTraces.bind(controller)),
+	);
 
 	return router;
 }

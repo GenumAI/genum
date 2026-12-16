@@ -1,10 +1,16 @@
 import { Router } from "express";
 import { ApiV1Controller } from "../controllers/apiv1.controller";
 import { asyncHandler } from "@/utils/asyncHandler";
+import { requireApiKey } from "@/auth/apiKey";
+import { largeJsonBody } from "@/middleware/body-limits";
 
 export function createApiV1Router(): Router {
 	const router = Router();
 	const controller = new ApiV1Controller();
+
+	// The key first, then the body: run inputs carry base64 files, so the body may be large,
+	// and only an authenticated caller gets one parsed (see middleware/body-limits).
+	router.use(requireApiKey, ...largeJsonBody());
 
 	// API V1
 	// prompts

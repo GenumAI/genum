@@ -33,6 +33,8 @@ import { ZERO_USAGE } from "@/services/logger/usage";
 import { classifyProviderError } from "../providers/errors";
 import { captureSentryException } from "@/services/sentry/init";
 import { HttpError } from "@/utils/errors";
+import { customEndpointFetch, publicProviderError } from "@/utils/egress/custom-endpoint";
+import { isLocalInstance } from "@/utils/env";
 import { noticeQuotaInBackground } from "@/services/quota/send";
 
 let systemPromptsConfig: SystemPrompt;
@@ -311,6 +313,7 @@ export async function runPrompt(data: runPromptParams) {
 			parameters: prompt.languageModelConfig as ModelConfigParameters,
 			files: data.files,
 			baseUrl, // Pass baseUrl for custom providers
+			fetch: keyOwner === KeyOwner.custom ? customEndpointFetch() : undefined,
 			// Absent for every caller that existed before agentic replay, which is what
 			// keeps a single-shot run byte-identical to what it sent before.
 			messages: data.messages,
@@ -389,6 +392,7 @@ export async function runPrompt(data: runPromptParams) {
 	} catch (error) {
 		console.error(error);
 
+		const hideUpstream = keyOwner === KeyOwner.custom && !isLocalInstance();
 		let errorKind = classifyProviderError(error);
 		// A 404 from a custom endpoint is far more likely a wrong baseUrl than a removed model.
 		if (keyOwner === KeyOwner.custom && errorKind === ErrorKind.providerModelGone) {
@@ -410,12 +414,19 @@ export async function runPrompt(data: runPromptParams) {
 			in: data.question,
 			out: "",
 			placeholders: toLogPlaceholders(render.resolved),
-			description: error instanceof Error ? error.message : "Error occurred",
+			description: hideUpstream
+				? publicProviderError(error)
+				: error instanceof Error
+					? error.message
+					: "Error occurred",
 			user_id: runUserId,
 			testcase_id: data.testcase_id ? data.testcase_id : undefined,
 			api_key_id: data.api_key_id ? data.api_key_id : undefined,
 		});
 
+		// A custom provider's URL is user-chosen; on cloud its response is not passed back.
+		// The full error was logged above.
+		if (hideUpstream) throw new Error(publicProviderError(error));
 		throw error;
 	}
 }
