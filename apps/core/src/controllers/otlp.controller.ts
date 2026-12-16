@@ -14,7 +14,7 @@ import { ZERO_USAGE } from "@/services/logger/usage";
 import { mapOtlpSpans, openingQuestion, tracesOf } from "@/services/otlp/mapSpans";
 import { assignTurnIndices } from "@/services/otlp/turnIndex";
 import type { OtlpPayload } from "@/services/otlp/types";
-import { HttpError } from "@/utils/errors";
+import { exposeError, HttpError } from "@/utils/errors";
 
 /**
  * OTLP/HTTP JSON trace ingest: a customer's own OpenTelemetry traces become sessions here.
@@ -195,7 +195,7 @@ export class OtlpController {
 			// 5xx rather than a swallowed failure: a collector that gets 200 for a batch we
 			// did not store never sends it again. Retrying is safe -- the read deduplicates
 			// on `(trace_id, span_id)`, and every id here is stable across deliveries.
-			throw new HttpError(503, "Could not store the spans. Retry the batch.");
+			throw exposeError(new HttpError(503, "Could not store the spans. Retry the batch."));
 		}
 	}
 }

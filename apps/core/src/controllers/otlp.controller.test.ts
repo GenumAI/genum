@@ -209,7 +209,7 @@ describe("OtlpController.ingestTraces", () => {
 
 		await expect(
 			controller.ingestTraces(authorized(body(span())), response()),
-		).rejects.toMatchObject({ statusCode: 503 });
+		).rejects.toMatchObject({ statusCode: 503, expose: true });
 	});
 
 	describe("making the session reachable", () => {

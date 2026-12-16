@@ -17,7 +17,7 @@ vi.mock("@/services/quota/send", () => ({ noticeQuotaInBackground: vi.fn() }));
 import { captureSentryException } from "@/services/sentry/init";
 import { ProviderKeyMissingError } from "@/services/access/AccessService";
 import { KeyOwner } from "@/services/logger/types";
-import { HttpError } from "./errors";
+import { exposeError, HttpError } from "./errors";
 import { errorHandler, serverErrorMessage } from "./errorHandler";
 
 function makeRes() {
@@ -125,6 +125,17 @@ describe("errorHandler", () => {
 			statusCode: 503,
 			message: "Internal Server Error",
 		});
+	});
+
+	it("passes the message of an exposed 5xx through in production", () => {
+		const err = exposeError(new HttpError(503, "Could not store the spans. Retry the batch."));
+
+		expect(handle(err).body).toEqual({
+			status: "error",
+			statusCode: 503,
+			message: "Could not store the spans. Retry the batch.",
+		});
+		expect(captureSentryException).toHaveBeenCalledWith(err, expect.anything());
 	});
 
 	it("keeps the 5xx detail outside production", () => {

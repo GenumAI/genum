@@ -30,9 +30,9 @@ import {
 } from "@/services/logger";
 import { toLogPlaceholders } from "@/services/logger/mappers";
 import { ZERO_USAGE } from "@/services/logger/usage";
-import { classifyProviderError } from "../providers/errors";
+import { classifyProviderError, isProviderApiError } from "../providers/errors";
 import { captureSentryException } from "@/services/sentry/init";
-import { HttpError } from "@/utils/errors";
+import { exposeError, HttpError } from "@/utils/errors";
 import { customEndpointFetch, publicProviderError } from "@/utils/egress/custom-endpoint";
 import { isLocalInstance } from "@/utils/env";
 import { noticeQuotaInBackground } from "@/services/quota/send";
@@ -297,6 +297,9 @@ export async function runPrompt(data: runPromptParams) {
 		runUserId,
 	} = await resolvePromptRun(data);
 
+	// Whether a failure came from the provider call itself: only that error's message is
+	// meant for the caller (their key, their request); later failures are internal.
+	let failedAtProvider = true;
 	try {
 		// run prompt
 		const completion = await runPromptWithProvider(model.vendor, {
@@ -318,6 +321,7 @@ export async function runPrompt(data: runPromptParams) {
 			// keeps a single-shot run byte-identical to what it sent before.
 			messages: data.messages,
 		});
+		failedAtProvider = false;
 
 		const cost = calculateCost(
 			completion.tokens,
@@ -426,8 +430,10 @@ export async function runPrompt(data: runPromptParams) {
 
 		// A custom provider's URL is user-chosen; on cloud its response is not passed back.
 		// The full error was logged above.
-		if (hideUpstream) throw new Error(publicProviderError(error));
-		throw error;
+		if (hideUpstream) throw exposeError(new Error(publicProviderError(error)));
+		// The provider's own message ("401 Incorrect API key provided") stays visible to the
+		// caller in production; the status code is unchanged.
+		throw failedAtProvider ? exposeError(error) : error;
 	}
 }
 
@@ -465,7 +471,13 @@ export async function transcribe(
 
 	const { apiKey, keyOwner } = await getApiKeyByQuota(quota, userOrgId, AiVendor.OPENAI); // OpenAI is hardcoded for now. whisper-1 stt model is used
 
-	const transcription = await transcribeOpenAI(apiKey.key, audio); // todo: refactor
+	let transcription: string;
+	try {
+		transcription = await transcribeOpenAI(apiKey.key, audio); // todo: refactor
+	} catch (error) {
+		// The vendor's own message about the audio or the key is meant for the caller.
+		throw isProviderApiError(error) ? exposeError(error) : error;
+	}
 
 	recordUsage({
 		source: SourceType.api,

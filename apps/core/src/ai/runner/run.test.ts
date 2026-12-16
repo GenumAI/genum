@@ -1,4 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
+import type { Request, Response } from "express";
 import type { ConversationMessage } from "@/ai/providers";
 
 vi.mock("@/env", () => ({
@@ -43,6 +44,8 @@ import { logUsage } from "@/services/logger/logger";
 import { generateOpenAI } from "@/ai/providers";
 import { noticeQuotaInBackground } from "@/services/quota/send";
 import { callPromptModel, runPrompt } from "./run";
+import { env } from "@/env";
+import { errorHandler } from "@/utils/errorHandler";
 import type { runPromptParams } from "./types";
 import { KeyOwner, SourceType } from "@/services/logger";
 
@@ -436,6 +439,70 @@ describe("runPrompt / callPromptModel share one resolution", () => {
 				log_type: "ae",
 				error_kind: "provider_auth",
 				key_owner: "genum",
+			});
+		});
+
+		describe("what a production client sees", () => {
+			async function answerFor(): Promise<{ statusCode: number; body: unknown }> {
+				const error = await runPrompt(params()).then(
+					() => {
+						throw new Error("expected the run to fail");
+					},
+					(e: unknown) => e,
+				);
+				const captured = { statusCode: 0, body: undefined as unknown };
+				const res = {
+					status(code: number) {
+						captured.statusCode = code;
+						return this;
+					},
+					json(payload: unknown) {
+						captured.body = payload;
+						return this;
+					},
+				};
+				errorHandler(error, {} as Request, res as unknown as Response, () => {});
+				return captured;
+			}
+
+			beforeEach(() => {
+				(env as { NODE_ENV?: string }).NODE_ENV = "production";
+				vi.spyOn(console, "error").mockImplementation(() => {});
+			});
+			afterEach(() => {
+				(env as { NODE_ENV?: string }).NODE_ENV = undefined;
+				vi.mocked(console.error).mockRestore();
+			});
+
+			it("keeps a vendor's own error message, with the same status as before", async () => {
+				vi.mocked(generateOpenAI).mockRejectedValue(
+					OpenAI.APIError.generate(
+						401,
+						{ error: { code: "invalid_api_key", message: "Incorrect API key provided" } },
+						undefined,
+						new Headers(),
+					),
+				);
+
+				const answer = await answerFor();
+
+				expect(answer.statusCode).toBe(500);
+				expect((answer.body as { message: string }).message).toContain(
+					"Incorrect API key provided",
+				);
+			});
+
+			it("hides a failure after the provider answered", async () => {
+				vi.mocked(db.organization.chargeQuota).mockRejectedValueOnce(
+					new Error('relation "quota" does not exist'),
+				);
+
+				const answer = await answerFor();
+
+				expect(answer).toEqual({
+					statusCode: 500,
+					body: { status: "error", statusCode: 500, message: "Internal Server Error" },
+				});
 			});
 		});
 	});
