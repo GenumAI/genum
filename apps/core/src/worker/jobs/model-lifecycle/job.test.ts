@@ -93,16 +93,29 @@ function setup(over: Partial<ModelLifecycleDeps> = {}) {
 	const deliverReminder = vi.fn<NonNullable<ModelLifecycleDeps["deliverReminder"]>>(
 		async () => true,
 	);
+	const activeOrgs = vi.fn<NonNullable<ModelLifecycleDeps["activeOrgs"]>>(
+		async (ids) => new Set(ids),
+	);
 	const job = createModelLifecycleJob({
 		deliverNotice,
 		deliverReminder,
+		activeOrgs,
 		now: () => NOW,
 		log,
 		...over,
 	});
 	const controller = new AbortController();
 	const run = () => job.run({ signal: controller.signal, slot: SLOT });
-	return { job, run, log, deliverNotice, deliverReminder, controller, signal: controller.signal };
+	return {
+		job,
+		run,
+		log,
+		deliverNotice,
+		deliverReminder,
+		activeOrgs: (over.activeOrgs ?? activeOrgs) as typeof activeOrgs,
+		controller,
+		signal: controller.signal,
+	};
 }
 
 describe("model-lifecycle job", () => {
@@ -281,6 +294,69 @@ describe("model-lifecycle job", () => {
 		await expect(run()).resolves.toBeUndefined();
 		expect(deliverNotice).not.toHaveBeenCalled();
 		expect(notices.recordDelivered).not.toHaveBeenCalled();
+	});
+
+	describe("inactive organizations", () => {
+		const onlyActive = (...ids: number[]) =>
+			vi.fn<NonNullable<ModelLifecycleDeps["activeOrgs"]>>(async () => new Set(ids));
+
+		it("asks once per run, with every candidate and the run's signal", async () => {
+			onModels.mockResolvedValue([prompt(1, 4, [1]), prompt(2, 5, [1])]);
+			notices.listPendingMoves.mockResolvedValue([move({ organizationId: 7 })]);
+			const { run, activeOrgs, signal } = setup();
+			await run();
+			expect(activeOrgs).toHaveBeenCalledTimes(1);
+			expect(activeOrgs).toHaveBeenCalledWith([4, 5, 7], signal);
+		});
+
+		it("does not post to or record an inactive organization; an active one is unchanged", async () => {
+			onModels.mockResolvedValue([prompt(1, 4, [1]), prompt(2, 5, [1])]);
+			const { run, log, deliverNotice } = setup({ activeOrgs: onlyActive(5) });
+			await run();
+			expect(deliverNotice).toHaveBeenCalledTimes(1);
+			expect(deliverNotice.mock.calls[0][0].noticeId).toBe("5-2026-12-15");
+			expect(audience).not.toHaveBeenCalledWith(4);
+			expect(notices.recordDelivered).toHaveBeenCalledTimes(1);
+			expect(notices.recordDelivered.mock.calls[0][0]).toEqual([
+				expect.objectContaining({ organizationId: 5 }),
+			]);
+			expect(notices.dropMoves).not.toHaveBeenCalled();
+			expect(log).toHaveBeenCalledWith("[worker] model-lifecycle skipped inactive orgs=1");
+			expect(log).toHaveBeenLastCalledWith(
+				"[worker] model-lifecycle day=2026-12-15 models=2 orgs=1 sent=1 failed=0 moves=0 dropped=0",
+			);
+		});
+
+		it("marks an inactive organization's pending moves handled in one call", async () => {
+			notices.listPendingMoves.mockResolvedValue([
+				move({ id: 60, organizationId: 7, promptId: 30 }),
+				move({ id: 61, organizationId: 7, promptId: 31 }),
+			]);
+			const { run, deliverNotice } = setup({ activeOrgs: onlyActive(4) });
+			await run();
+			expect(notices.dropMoves).toHaveBeenCalledTimes(1);
+			expect(notices.dropMoves).toHaveBeenCalledWith([60, 61], NOW);
+			expect(deliverNotice).toHaveBeenCalledTimes(1);
+			expect(deliverNotice.mock.calls[0][0].organization.id).toBe(4);
+		});
+
+		it("sends no organization notice when the query fails, still reminds the operator, and throws", async () => {
+			mockEnv.OPS_ALERT_EMAIL = "ops@genum.ai";
+			const boom = new Error("clickhouse down");
+			const { run, log, deliverNotice, deliverReminder } = setup({
+				activeOrgs: vi.fn(async () => {
+					throw boom;
+				}),
+			});
+			await expect(run()).rejects.toBe(boom);
+			expect(deliverReminder).toHaveBeenCalledTimes(1);
+			expect(deliverNotice).not.toHaveBeenCalled();
+			expect(notices.recordDelivered).not.toHaveBeenCalled();
+			expect(notices.dropMoves).not.toHaveBeenCalled();
+			expect(log).toHaveBeenCalledWith(
+				"[worker] model-lifecycle activity query failed, no organization notified",
+			);
+		});
 	});
 
 	describe("operator", () => {
