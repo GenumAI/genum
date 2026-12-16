@@ -86,11 +86,4 @@ export class AdminController {
 
 		res.status(200).json({ id: newNotification.id });
 	}
-
-	public async deleteExpiredInvites(_req: Request, res: Response) {
-		const deleted = await db.organization.deleteExpiredInvites();
-		console.log(`Deleted ${deleted} expired invites`);
-
-		res.status(200).json({ message: "Expired invites deleted successfully", deleted });
-	}
 }
