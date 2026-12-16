@@ -90,27 +90,6 @@ function formatBody(body: unknown): string {
 	return `${json.slice(0, MAX_BODY_LENGTH)}… [${json.length} chars]`;
 }
 
-/**
- * One `requestLog` line: `<ISO timestamp>: [<ip>] <METHOD> <url>[ <body>]`. Kept next to
- * the `console.log` that writes it, so the two cannot drift apart.
- */
-const REQUEST_LOG_LINE =
-	/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z): \[[^\]]*\] ([A-Z]+) ([^\s?]*)/;
-
-/**
- * Cuts a `requestLog` line down to its timestamp, method and path before it leaves the
- * process. The body carries customer content and the ip is personal data; neither belongs
- * in an error tracker. Anything that is not a request-log line is returned unchanged.
- */
-export function stripRequestLogBody(message: string): string {
-	const match = REQUEST_LOG_LINE.exec(message);
-	if (!match) {
-		return message;
-	}
-	const [, timestamp, method, path] = match;
-	return `${timestamp}: ${method} ${path}`;
-}
-
 export function requestLog(req: Request): void {
 	const ip = req.headers["x-forwarded-for"] || req.socket.remoteAddress;
 	const originalUrl = req.originalUrl;
