@@ -2,7 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import type { NextFunction, Request, Response } from "express";
 import { z, ZodError } from "zod";
 
-vi.mock("@/env", () => ({ env: { NODE_ENV: "production" } }));
+const { mockEnv } = vi.hoisted(() => ({ mockEnv: { NODE_ENV: "production" } }));
+vi.mock("@/env", () => ({ env: mockEnv }));
 
 vi.mock("@/services/sentry/init", () => ({
 	captureSentryException: vi.fn(),
@@ -16,8 +17,8 @@ vi.mock("@/services/quota/send", () => ({ noticeQuotaInBackground: vi.fn() }));
 import { captureSentryException } from "@/services/sentry/init";
 import { ProviderKeyMissingError } from "@/services/access/AccessService";
 import { KeyOwner } from "@/services/logger/types";
-import { HttpError } from "./errors";
-import { errorHandler } from "./errorHandler";
+import { exposeError, HttpError } from "./errors";
+import { errorHandler, serverErrorMessage } from "./errorHandler";
 
 function makeRes() {
 	const captured: { statusCode: number; body: unknown } = { statusCode: 0, body: undefined };
@@ -44,6 +45,7 @@ describe("errorHandler", () => {
 	beforeEach(() => {
 		vi.clearAllMocks();
 		vi.spyOn(console, "error").mockImplementation(() => {});
+		mockEnv.NODE_ENV = "production";
 	});
 
 	it("uses the status code carried by an HttpError", () => {
@@ -102,5 +104,65 @@ describe("errorHandler", () => {
 
 		expect(captured.statusCode).toBe(400);
 		expect(captured.body).not.toHaveProperty("errors");
+	});
+
+	it("hides a 5xx message in production but still logs and reports it", () => {
+		const err = new Error('relation "secret_table" does not exist');
+
+		const captured = handle(err);
+
+		expect(captured).toEqual({
+			statusCode: 500,
+			body: { status: "error", statusCode: 500, message: "Internal Server Error" },
+		});
+		expect(console.error).toHaveBeenCalledWith(err.stack);
+		expect(captureSentryException).toHaveBeenCalledWith(err, expect.anything());
+	});
+
+	it("hides the message of a 5xx HttpError in production", () => {
+		expect(handle(new HttpError(503, "upstream detail")).body).toEqual({
+			status: "error",
+			statusCode: 503,
+			message: "Internal Server Error",
+		});
+	});
+
+	it("passes the message of an exposed 5xx through in production", () => {
+		const err = exposeError(new HttpError(503, "Could not store the spans. Retry the batch."));
+
+		expect(handle(err).body).toEqual({
+			status: "error",
+			statusCode: 503,
+			message: "Could not store the spans. Retry the batch.",
+		});
+		expect(captureSentryException).toHaveBeenCalledWith(err, expect.anything());
+	});
+
+	it("keeps the 5xx detail outside production", () => {
+		mockEnv.NODE_ENV = "development";
+
+		expect(handle(new Error("database is on fire")).body).toMatchObject({
+			statusCode: 500,
+			message: "database is on fire",
+		});
+	});
+
+	it("keeps a 4xx message in production", () => {
+		expect(handle(new HttpError(409, "Name already taken")).body).toMatchObject({
+			message: "Name already taken",
+		});
+	});
+});
+
+describe("serverErrorMessage", () => {
+	it("is generic in production", () => {
+		mockEnv.NODE_ENV = "production";
+		expect(serverErrorMessage(new Error("detail"), "Failed")).toBe("Internal Server Error");
+	});
+
+	it("is the error message, or the fallback, outside production", () => {
+		mockEnv.NODE_ENV = "test";
+		expect(serverErrorMessage(new Error("detail"), "Failed")).toBe("detail");
+		expect(serverErrorMessage("not an error", "Failed")).toBe("Failed");
 	});
 });

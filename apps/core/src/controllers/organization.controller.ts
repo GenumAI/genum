@@ -31,6 +31,20 @@ import {
 	CustomEndpointRejectedError,
 } from "@/utils/egress/custom-endpoint";
 
+export const KEY_REQUIRED_FOR_NEW_URL = "Enter the API key again when changing the provider URL";
+
+/** Whether two provider base URLs name the same endpoint (case of scheme/host, trailing slash). */
+function sameBaseUrl(a: string | null | undefined, b: string): boolean {
+	const normalize = (url: string) => {
+		try {
+			return new URL(url.trim()).href.replace(/\/+$/, "");
+		} catch {
+			return url.trim().replace(/\/+$/, "");
+		}
+	};
+	return !!a && normalize(a) === normalize(b);
+}
+
 /** Answers 400 and returns false when a custom provider URL may not be used on this instance. */
 async function customEndpointAllowed(res: Response, baseUrl: string): Promise<boolean> {
 	try {
@@ -164,8 +178,9 @@ export class OrganizationController {
 		const metadata = req.genumMeta.ids;
 		const projectId = numberSchema.parse(req.params.projectId);
 
-		// check if project is not initial
-		const project = await db.project.getProjectByID(projectId);
+		// Scoped to the caller's organization: another organization's project is answered
+		// exactly like one that does not exist.
+		const project = await db.project.getOrganizationProject(metadata.orgID, projectId);
 		if (!project) {
 			res.status(404).json({ error: "Project not found" });
 			return;
@@ -395,8 +410,18 @@ export class OrganizationController {
 		const data = CustomProviderApiKeyCreateSchema.parse(req.body);
 		if (!(await customEndpointAllowed(res, data.baseUrl))) return;
 
+		// No key in the request means "keep the stored one" (the client never receives it).
+		const existing = data.key ? null : await db.providerKeys.getCustomProvider(metadata.orgID);
+		// The stored key is only reused for the URL it was entered for: sending it to a
+		// different endpoint needs the key typed again.
+		if (existing?.key && !sameBaseUrl(existing.baseUrl, data.baseUrl)) {
+			res.status(400).json({ error: KEY_REQUIRED_FOR_NEW_URL });
+			return;
+		}
+		const apiKey = data.key || existing?.key || "";
+
 		// Test connection first
-		const isConnected = await testProviderConnection(data.key || "", data.baseUrl);
+		const isConnected = await testProviderConnection(apiKey, data.baseUrl);
 		if (!isConnected) {
 			res.status(400).json({
 				error: "Failed to connect to provider. Check API key and URL.",
@@ -404,7 +429,7 @@ export class OrganizationController {
 			return;
 		}
 
-		const modelsResult = await listOpenAICompatibleModels(data.key || "", data.baseUrl);
+		const modelsResult = await listOpenAICompatibleModels(apiKey, data.baseUrl);
 		if (modelsResult.error) {
 			res.status(400).json({
 				error: modelsResult.error,
@@ -442,7 +467,7 @@ export class OrganizationController {
 	public async getCustomProvider(req: Request, res: Response) {
 		const metadata = req.genumMeta.ids;
 
-		const provider = await db.providerKeys.getCustomProvider(metadata.orgID);
+		const provider = await db.providerKeys.getCustomProviderPublic(metadata.orgID);
 
 		res.status(200).json({ provider });
 	}

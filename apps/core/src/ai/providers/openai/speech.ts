@@ -1,3 +1,4 @@
+import { HttpError } from "@/utils/errors";
 import OpenAI from "openai";
 import * as fs from "node:fs";
 import * as fsPromises from "node:fs/promises";
@@ -11,7 +12,7 @@ export async function transcribeOpenAI(key: string, audio: string | Buffer): Pro
 	try {
 		// Validate input
 		if (!audio) {
-			throw new Error("Audio data is required");
+			throw new HttpError(400, "Audio data is required");
 		}
 
 		if (!key) {
@@ -30,7 +31,7 @@ export async function transcribeOpenAI(key: string, audio: string | Buffer): Pro
 				// Handle base64 data URL
 				const base64Data = audio.split(";base64,").pop();
 				if (!base64Data) {
-					throw new Error("Invalid base64 audio data");
+					throw new HttpError(400, "Invalid base64 audio data");
 				}
 				audioBuffer = Buffer.from(base64Data, "base64");
 			} else {
@@ -38,7 +39,7 @@ export async function transcribeOpenAI(key: string, audio: string | Buffer): Pro
 				audioBuffer = Buffer.from(audio, "binary");
 			}
 		} else {
-			throw new Error("Invalid audio data format");
+			throw new HttpError(400, "Invalid audio data format");
 		}
 
 		// Ensure the temp directory exists
@@ -50,7 +51,7 @@ export async function transcribeOpenAI(key: string, audio: string | Buffer): Pro
 		// Verify file exists and has content
 		const stats = await fsPromises.stat(tempFile);
 		if (stats.size === 0) {
-			throw new Error("Audio file is empty");
+			throw new HttpError(400, "Audio file is empty");
 		}
 
 		// Create transcription

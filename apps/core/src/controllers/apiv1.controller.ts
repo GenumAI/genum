@@ -99,14 +99,11 @@ export class ApiV1Controller {
 		}
 
 		// get prompt by id
+		// A prompt of another project is answered exactly like one that does not exist,
+		// as getPrompt and renderPrompt do.
 		let prompt = await db.prompts.getPromptById(id);
-		if (!prompt) {
-			return res.status(404).json({ error: "Unauthorized" });
-		}
-
-		// check if prompt belongs to project
-		if (prompt.projectId !== project.id) {
-			return res.status(401).json({ error: "Unauthorized" });
+		if (!prompt || prompt.projectId !== project.id) {
+			return res.status(404).json({ error: "Prompt not found" });
 		}
 
 		// update last used date

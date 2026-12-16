@@ -11,6 +11,8 @@ import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { AiVendor } from "@/prisma";
 import { DEEPSEEK_BASE_URL } from "../providers/deepseek/generate";
+import { isProviderApiError } from "../providers/errors";
+import { exposeError } from "@/utils/errors";
 import type { LangGraphRunnableConfig } from "@langchain/langgraph";
 
 const contextSchema = z.object({
@@ -178,7 +180,9 @@ export async function runAgent(params: CanvasAgentParams): Promise<CanvasMessage
 		return newMessagesFromAgent;
 	} catch (error) {
 		console.error(error);
-		throw error;
+		// A vendor's own error (key, quota, request) is meant for the caller; anything
+		// else, a tool's failure included, stays internal.
+		throw isProviderApiError(error) ? exposeError(error) : error;
 	}
 }
 

@@ -2,6 +2,21 @@ import type { NextFunction, Request, Response } from "express";
 import { z, ZodError } from "zod";
 import { env } from "@/env";
 import { captureSentryException, captureSentryMessage } from "@/services/sentry/init";
+import { isExposedError } from "./errors";
+
+export const INTERNAL_SERVER_ERROR = "Internal Server Error";
+
+/**
+ * The message a 5xx response may carry. In production that is the generic text unless
+ * the error was marked with `exposeError` (meant for the caller, e.g. a provider's
+ * "Incorrect API key"): internal messages (database, SDK, connection details) stay in
+ * the server log and Sentry. Elsewhere the real message is kept to ease debugging.
+ */
+export function serverErrorMessage(error: unknown, fallback = INTERNAL_SERVER_ERROR): string {
+	if (env.NODE_ENV === "production" && !isExposedError(error)) return INTERNAL_SERVER_ERROR;
+	const message = (error as { message?: unknown } | null)?.message;
+	return typeof message === "string" && message ? message : fallback;
+}
 
 /**
  * Global Express error handler.
@@ -31,9 +46,11 @@ export function errorHandler(
 
 	const error = err as { statusCode?: number; message?: string; stack?: string };
 	const statusCode = error.statusCode || 500;
-	const message = error.message || "Internal Server Error";
-
 	const isClientError = statusCode >= 400 && statusCode < 500;
+	const message = isClientError
+		? error.message || INTERNAL_SERVER_ERROR
+		: serverErrorMessage(error);
+
 	if (!isClientError) {
 		console.error(error.stack);
 		captureSentryException(error, { error_type: "server_error" });

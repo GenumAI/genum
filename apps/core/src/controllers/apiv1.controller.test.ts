@@ -339,6 +339,23 @@ describe("ApiV1Controller.runPrompt", () => {
 		const arg = vi.mocked(runPrompt).mock.calls[0][0];
 		expect(arg.placeholderDefinitions).toBeUndefined();
 	});
+
+	it("answers a missing prompt and another project's prompt identically", async () => {
+		vi.mocked(db.prompts.getPromptById).mockResolvedValueOnce(null as never);
+		const missing = makeRes();
+		await controller.runPrompt(makeReq({ id: 999, question: "q" }), missing.res);
+
+		vi.mocked(db.prompts.getPromptById).mockResolvedValueOnce({
+			...PROMPT,
+			projectId: PROJECT.id + 1,
+		} as never);
+		const foreign = makeRes();
+		await controller.runPrompt(makeReq({ id: PROMPT.id, question: "q" }), foreign.res);
+
+		expect(missing.captured).toEqual({ statusCode: 404, body: { error: "Prompt not found" } });
+		expect(foreign.captured).toEqual(missing.captured);
+		expect(runPrompt).not.toHaveBeenCalled();
+	});
 });
 
 describe("ApiV1Controller.getPrompt", () => {
@@ -380,6 +397,16 @@ describe("ApiV1Controller.getPrompt", () => {
 			query,
 		} as unknown as Request;
 	}
+
+	it("looks the prompt up within the key's project and answers 404 when absent", async () => {
+		vi.mocked(db.prompts.getPromptByIdSimpleFromProject).mockResolvedValueOnce(null as never);
+		const { res, captured } = makeRes();
+
+		await controller.getPrompt(getReq({}), res);
+
+		expect(db.prompts.getPromptByIdSimpleFromProject).toHaveBeenCalledWith(PROJECT.id, 1);
+		expect(captured).toEqual({ statusCode: 404, body: { error: "Prompt not found" } });
+	});
 
 	it("names the committed version it served", async () => {
 		(db.prompts.getProductiveCommit as ReturnType<typeof vi.fn>).mockResolvedValue({
@@ -518,6 +545,16 @@ describe("ApiV1Controller.renderPrompt", () => {
 			body,
 		} as unknown as Request;
 	}
+
+	it("looks the prompt up within the key's project and answers 404 when absent", async () => {
+		vi.mocked(db.prompts.getPromptByIdSimpleFromProject).mockResolvedValueOnce(null as never);
+		const { res, captured } = makeRes();
+
+		await controller.renderPrompt(renderReq(), res);
+
+		expect(db.prompts.getPromptByIdSimpleFromProject).toHaveBeenCalledWith(PROJECT.id, 1);
+		expect(captured).toEqual({ statusCode: 404, body: { error: "Prompt not found" } });
+	});
 
 	it("returns the instruction shaped exactly as a run would send it", async () => {
 		// The whole point: a caller running its own agent loop must not have to

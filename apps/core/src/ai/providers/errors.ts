@@ -104,6 +104,15 @@ function classifyGemini(err: GeminiApiError): ErrorKind {
  * 429 `insufficient_quota` is a spent balance, not a rate limit. Anything that is not a
  * vendor SDK error, including our own "No answer from ..." errors, is `other`.
  */
+/** Whether the error is a vendor SDK's own API error (its message is about the caller's request). */
+export function isProviderApiError(error: unknown): boolean {
+	return (
+		error instanceof OpenAIAPIError ||
+		error instanceof AnthropicAPIError ||
+		error instanceof GeminiApiError
+	);
+}
+
 export function classifyProviderError(error: unknown): ErrorKind {
 	if (error instanceof OpenAIAPIError) return classifyOpenAI(error);
 	if (error instanceof AnthropicAPIError) return classifyAnthropic(error);

@@ -1,3 +1,4 @@
+import { HttpError } from "@/utils/errors";
 import type { Request, Response } from "express";
 import { transcribe } from "../ai/runner/run";
 import multer from "multer";
@@ -52,7 +53,7 @@ export class HelpersController {
 		const user = req.genumMeta.user;
 		const file = (req as Request & { file?: Express.Multer.File }).file;
 		if (!file) {
-			throw new Error("No audio file received");
+			throw new HttpError(400, "No audio file received");
 		}
 
 		// Use the buffer from multer

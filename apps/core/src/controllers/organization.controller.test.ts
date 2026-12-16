@@ -15,7 +15,27 @@ vi.mock("@/database/db", () => ({
 			getMemberByEmail: vi.fn(),
 			inviteMember: vi.fn(),
 		},
+		project: {
+			getOrganizationProject: vi.fn(),
+			getProjectByID: vi.fn(),
+			deleteProject: vi.fn(),
+		},
+		providerKeys: {
+			getCustomProvider: vi.fn(),
+			getCustomProviderPublic: vi.fn(),
+			upsertCustomProvider: vi.fn(),
+		},
 	},
+}));
+
+vi.mock("@/ai/providers/openai/models", () => ({
+	testProviderConnection: vi.fn(),
+	listOpenAICompatibleModels: vi.fn(),
+}));
+
+vi.mock("@/utils/egress/custom-endpoint", () => ({
+	assertCustomEndpointAllowed: vi.fn(),
+	CustomEndpointRejectedError: class extends Error {},
 }));
 
 vi.mock("@/services/webhooks/webhooks", () => ({
@@ -26,6 +46,7 @@ import { db } from "@/database/db";
 import { OrganizationRole } from "@/prisma";
 import { OrganizationController } from "./organization.controller";
 import { canAssignOrgRole, canManageOrgMember } from "@/auth/org-role-policy";
+import { listOpenAICompatibleModels, testProviderConnection } from "@/ai/providers/openai/models";
 
 const ORG = 1;
 const ACTOR_USER = 5;
@@ -186,5 +207,181 @@ describe("OrganizationController member management", () => {
 		const r = await changeRole(OrganizationRole.OWNER, self, "ADMIN");
 		expect(r.statusCode).toBe(400);
 		expect(db.organization.updateMemberRole).not.toHaveBeenCalled();
+	});
+});
+
+describe("OrganizationController custom provider", () => {
+	let controller: OrganizationController;
+	const stored = {
+		id: 9,
+		organizationId: ORG,
+		vendor: "CUSTOM_OPENAI_COMPATIBLE",
+		key: "sk-stored-secret-9999",
+		publicKey: "sk-...9999",
+		name: "Mine",
+		baseUrl: "https://llm.example.com/v1",
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		controller = new OrganizationController();
+		vi.mocked(testProviderConnection).mockResolvedValue(true as never);
+		vi.mocked(listOpenAICompatibleModels).mockResolvedValue({ models: [] } as never);
+		vi.mocked(db.providerKeys.upsertCustomProvider).mockResolvedValue(stored as never);
+		vi.spyOn(
+			(controller as unknown as { organizationService: { syncProviderModels: () => unknown } })
+				.organizationService,
+			"syncProviderModels",
+		).mockResolvedValue(undefined);
+	});
+
+	it("GET returns the masked key, never the stored one", async () => {
+		const publicView: Record<string, unknown> = { ...stored };
+		delete publicView.key;
+		vi.mocked(db.providerKeys.getCustomProviderPublic).mockResolvedValue(publicView as never);
+		const { res, captured } = makeRes();
+
+		await controller.getCustomProvider(makeReq(OrganizationRole.ADMIN), res);
+
+		expect(captured.statusCode).toBe(200);
+		expect(db.providerKeys.getCustomProvider).not.toHaveBeenCalled();
+		expect(JSON.stringify(captured.body)).not.toContain(stored.key);
+		expect((captured.body as { provider: { publicKey: string } }).provider.publicKey).toBe(
+			"sk-...9999",
+		);
+	});
+
+	async function update(body: Record<string, unknown>) {
+		const { res, captured } = makeRes();
+		await controller.upsertCustomProvider(
+			makeReq(OrganizationRole.ADMIN, {
+				body: { vendor: "CUSTOM_OPENAI_COMPATIBLE", ...body },
+			}),
+			res,
+		);
+		return captured;
+	}
+
+	it("refuses a new URL without the key being entered again", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
+
+		const captured = await update({ baseUrl: "https://elsewhere.example.com/v1" });
+
+		expect(captured).toEqual({
+			statusCode: 400,
+			body: { error: "Enter the API key again when changing the provider URL" },
+		});
+		expect(testProviderConnection).not.toHaveBeenCalled();
+		expect(db.providerKeys.upsertCustomProvider).not.toHaveBeenCalled();
+	});
+
+	it("lets a keyless provider change its URL freely", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue({
+			...stored,
+			key: "",
+		} as never);
+
+		const captured = await update({ baseUrl: "https://elsewhere.example.com/v1" });
+
+		expect(captured.statusCode).toBe(200);
+		expect(testProviderConnection).toHaveBeenCalledWith("", "https://elsewhere.example.com/v1");
+	});
+
+	it("treats a trailing slash or host case as the same URL", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
+
+		const captured = await update({ baseUrl: "https://LLM.example.com/v1/", name: "New name" });
+
+		expect(captured.statusCode).toBe(200);
+		expect(testProviderConnection).toHaveBeenCalledWith(stored.key, "https://LLM.example.com/v1/");
+	});
+
+	it("an update without a key tests the connection with the stored key", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
+		const { res, captured } = makeRes();
+
+		await controller.upsertCustomProvider(
+			makeReq(OrganizationRole.ADMIN, {
+				body: { vendor: "CUSTOM_OPENAI_COMPATIBLE", baseUrl: stored.baseUrl, name: "Renamed" },
+			}),
+			res,
+		);
+
+		expect(captured.statusCode).toBe(200);
+		expect(testProviderConnection).toHaveBeenCalledWith(stored.key, stored.baseUrl);
+		expect(vi.mocked(db.providerKeys.upsertCustomProvider).mock.calls[0][1].key).toBe("");
+		expect(JSON.stringify(captured.body)).not.toContain(stored.key);
+	});
+
+	it("an update with a new key uses and stores the new key", async () => {
+		const { res, captured } = makeRes();
+
+		await controller.upsertCustomProvider(
+			makeReq(OrganizationRole.ADMIN, {
+				body: {
+					vendor: "CUSTOM_OPENAI_COMPATIBLE",
+					key: "sk-new-secret-1234",
+					baseUrl: stored.baseUrl,
+				},
+			}),
+			res,
+		);
+
+		expect(captured.statusCode).toBe(200);
+		expect(db.providerKeys.getCustomProvider).not.toHaveBeenCalled();
+		expect(testProviderConnection).toHaveBeenCalledWith("sk-new-secret-1234", stored.baseUrl);
+		expect(vi.mocked(db.providerKeys.upsertCustomProvider).mock.calls[0][1].key).toBe(
+			"sk-new-secret-1234",
+		);
+	});
+});
+
+describe("OrganizationController.deleteProject", () => {
+	let controller: OrganizationController;
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		controller = new OrganizationController();
+	});
+
+	async function del(projectId: number) {
+		const { res, captured } = makeRes();
+		await controller.deleteProject(
+			makeReq(OrganizationRole.ADMIN, { params: { projectId: String(projectId) } }),
+			res,
+		);
+		return captured;
+	}
+
+	it("answers another organization's project exactly like a missing one", async () => {
+		// The scoped lookup returns null for both; an initial project elsewhere must not
+		// surface as "Initial project cannot be deleted".
+		vi.mocked(db.project.getOrganizationProject).mockResolvedValue(null as never);
+		vi.mocked(db.project.getProjectByID).mockResolvedValue({ id: 77, initial: true } as never);
+
+		const foreign = await del(77);
+		const missing = await del(78);
+
+		expect(db.project.getOrganizationProject).toHaveBeenCalledWith(ORG, 77);
+		expect(db.project.getProjectByID).not.toHaveBeenCalled();
+		expect(foreign).toEqual({ statusCode: 404, body: { error: "Project not found" } });
+		expect(missing).toEqual(foreign);
+		expect(db.project.deleteProject).not.toHaveBeenCalled();
+	});
+
+	it("refuses the organization's initial project", async () => {
+		vi.mocked(db.project.getOrganizationProject).mockResolvedValue({ id: 3, initial: true } as never);
+
+		expect((await del(3)).statusCode).toBe(400);
+		expect(db.project.deleteProject).not.toHaveBeenCalled();
+	});
+
+	it("deletes the organization's own project", async () => {
+		vi.mocked(db.project.getOrganizationProject).mockResolvedValue({ id: 4, initial: false } as never);
+
+		expect((await del(4)).statusCode).toBe(200);
+		expect(db.project.deleteProject).toHaveBeenCalledWith(4, ORG);
 	});
 });

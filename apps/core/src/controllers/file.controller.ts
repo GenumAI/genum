@@ -1,6 +1,7 @@
 import type { Request, Response } from "express";
 import { fileService } from "../services/file.service";
 import multer from "multer";
+import { serverErrorMessage } from "@/utils/errorHandler";
 
 const upload = multer({
 	storage: multer.memoryStorage(),
@@ -51,9 +52,8 @@ export class FileController {
 			const files = await fileService.listProjectFiles(metadata.projID);
 			res.status(200).json({ files });
 		} catch (error: unknown) {
-			res.status(500).json({
-				error: error instanceof Error ? error.message : "Failed to list files",
-			});
+			console.error(error);
+			res.status(500).json({ error: serverErrorMessage(error, "Failed to list files") });
 		}
 	}
 
@@ -73,9 +73,8 @@ export class FileController {
 
 			res.status(200).json({ url });
 		} catch (error: unknown) {
-			res.status(500).json({
-				error: error instanceof Error ? error.message : "Failed to get file URL",
-			});
+			console.error(error);
+			res.status(500).json({ error: serverErrorMessage(error, "Failed to get file URL") });
 		}
 	}
 
@@ -94,9 +93,8 @@ export class FileController {
 
 			res.status(200).json({ message: "File deleted successfully" });
 		} catch (error: unknown) {
-			res.status(500).json({
-				error: error instanceof Error ? error.message : "Failed to delete file",
-			});
+			console.error(error);
+			res.status(500).json({ error: serverErrorMessage(error, "Failed to delete file") });
 		}
 	}
 }
