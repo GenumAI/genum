@@ -15,7 +15,22 @@ vi.mock("@/database/db", () => ({
 			getMemberByEmail: vi.fn(),
 			inviteMember: vi.fn(),
 		},
+		providerKeys: {
+			getCustomProvider: vi.fn(),
+			getCustomProviderPublic: vi.fn(),
+			upsertCustomProvider: vi.fn(),
+		},
 	},
+}));
+
+vi.mock("@/ai/providers/openai/models", () => ({
+	testProviderConnection: vi.fn(),
+	listOpenAICompatibleModels: vi.fn(),
+}));
+
+vi.mock("@/utils/egress/custom-endpoint", () => ({
+	assertCustomEndpointAllowed: vi.fn(),
+	CustomEndpointRejectedError: class extends Error {},
 }));
 
 vi.mock("@/services/webhooks/webhooks", () => ({
@@ -26,6 +41,7 @@ import { db } from "@/database/db";
 import { OrganizationRole } from "@/prisma";
 import { OrganizationController } from "./organization.controller";
 import { canAssignOrgRole, canManageOrgMember } from "@/auth/org-role-policy";
+import { listOpenAICompatibleModels, testProviderConnection } from "@/ai/providers/openai/models";
 
 const ORG = 1;
 const ACTOR_USER = 5;
@@ -186,5 +202,88 @@ describe("OrganizationController member management", () => {
 		const r = await changeRole(OrganizationRole.OWNER, self, "ADMIN");
 		expect(r.statusCode).toBe(400);
 		expect(db.organization.updateMemberRole).not.toHaveBeenCalled();
+	});
+});
+
+describe("OrganizationController custom provider", () => {
+	let controller: OrganizationController;
+	const stored = {
+		id: 9,
+		organizationId: ORG,
+		vendor: "CUSTOM_OPENAI_COMPATIBLE",
+		key: "sk-stored-secret-9999",
+		publicKey: "sk-...9999",
+		name: "Mine",
+		baseUrl: "https://llm.example.com/v1",
+		createdAt: new Date(),
+		updatedAt: new Date(),
+	};
+
+	beforeEach(() => {
+		vi.clearAllMocks();
+		controller = new OrganizationController();
+		vi.mocked(testProviderConnection).mockResolvedValue(true as never);
+		vi.mocked(listOpenAICompatibleModels).mockResolvedValue({ models: [] } as never);
+		vi.mocked(db.providerKeys.upsertCustomProvider).mockResolvedValue(stored as never);
+		vi.spyOn(
+			(controller as unknown as { organizationService: { syncProviderModels: () => unknown } })
+				.organizationService,
+			"syncProviderModels",
+		).mockResolvedValue(undefined);
+	});
+
+	it("GET returns the masked key, never the stored one", async () => {
+		const publicView: Record<string, unknown> = { ...stored };
+		delete publicView.key;
+		vi.mocked(db.providerKeys.getCustomProviderPublic).mockResolvedValue(publicView as never);
+		const { res, captured } = makeRes();
+
+		await controller.getCustomProvider(makeReq(OrganizationRole.ADMIN), res);
+
+		expect(captured.statusCode).toBe(200);
+		expect(db.providerKeys.getCustomProvider).not.toHaveBeenCalled();
+		expect(JSON.stringify(captured.body)).not.toContain(stored.key);
+		expect((captured.body as { provider: { publicKey: string } }).provider.publicKey).toBe(
+			"sk-...9999",
+		);
+	});
+
+	it("an update without a key tests the connection with the stored key", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
+		const { res, captured } = makeRes();
+
+		await controller.upsertCustomProvider(
+			makeReq(OrganizationRole.ADMIN, {
+				body: { vendor: "CUSTOM_OPENAI_COMPATIBLE", baseUrl: "https://llm2.example.com/v1" },
+			}),
+			res,
+		);
+
+		expect(captured.statusCode).toBe(200);
+		expect(testProviderConnection).toHaveBeenCalledWith(stored.key, "https://llm2.example.com/v1");
+		expect(vi.mocked(db.providerKeys.upsertCustomProvider).mock.calls[0][1].key).toBe("");
+		expect(JSON.stringify(captured.body)).not.toContain(stored.key);
+	});
+
+	it("an update with a new key uses and stores the new key", async () => {
+		const { res, captured } = makeRes();
+
+		await controller.upsertCustomProvider(
+			makeReq(OrganizationRole.ADMIN, {
+				body: {
+					vendor: "CUSTOM_OPENAI_COMPATIBLE",
+					key: "sk-new-secret-1234",
+					baseUrl: stored.baseUrl,
+				},
+			}),
+			res,
+		);
+
+		expect(captured.statusCode).toBe(200);
+		expect(db.providerKeys.getCustomProvider).not.toHaveBeenCalled();
+		expect(testProviderConnection).toHaveBeenCalledWith("sk-new-secret-1234", stored.baseUrl);
+		expect(vi.mocked(db.providerKeys.upsertCustomProvider).mock.calls[0][1].key).toBe(
+			"sk-new-secret-1234",
+		);
 	});
 });

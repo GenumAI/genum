@@ -101,10 +101,13 @@ export default function CustomModelDialog({
 		try {
 			setIsSavingProvider(true);
 
+			// The stored key is never sent to the browser; send one only when the user typed
+			// a new key, otherwise the server keeps the stored one.
+			const newKey = providerApiKey.trim();
 			await organizationApi.upsertCustomProvider({
 				vendor: "CUSTOM_OPENAI_COMPATIBLE",
 				baseUrl: trimmedBaseUrl,
-				key: providerApiKey.trim(),
+				...(newKey ? { key: newKey } : {}),
 			});
 
 			toast({ title: "Success", description: "Provider saved" });

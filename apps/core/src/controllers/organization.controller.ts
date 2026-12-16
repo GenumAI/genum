@@ -395,8 +395,12 @@ export class OrganizationController {
 		const data = CustomProviderApiKeyCreateSchema.parse(req.body);
 		if (!(await customEndpointAllowed(res, data.baseUrl))) return;
 
+		// No key in the request means "keep the stored one" (the client never receives it).
+		const existing = data.key ? null : await db.providerKeys.getCustomProvider(metadata.orgID);
+		const apiKey = data.key || existing?.key || "";
+
 		// Test connection first
-		const isConnected = await testProviderConnection(data.key || "", data.baseUrl);
+		const isConnected = await testProviderConnection(apiKey, data.baseUrl);
 		if (!isConnected) {
 			res.status(400).json({
 				error: "Failed to connect to provider. Check API key and URL.",
@@ -404,7 +408,7 @@ export class OrganizationController {
 			return;
 		}
 
-		const modelsResult = await listOpenAICompatibleModels(data.key || "", data.baseUrl);
+		const modelsResult = await listOpenAICompatibleModels(apiKey, data.baseUrl);
 		if (modelsResult.error) {
 			res.status(400).json({
 				error: modelsResult.error,
@@ -442,7 +446,7 @@ export class OrganizationController {
 	public async getCustomProvider(req: Request, res: Response) {
 		const metadata = req.genumMeta.ids;
 
-		const provider = await db.providerKeys.getCustomProvider(metadata.orgID);
+		const provider = await db.providerKeys.getCustomProviderPublic(metadata.orgID);
 
 		res.status(200).json({ provider });
 	}

@@ -84,9 +84,10 @@ export class ProviderKeysRepository {
 					vendor: data.vendor,
 				},
 			},
+			// An empty key on update keeps the stored one: the client never receives the key,
+			// so it cannot send it back, and an edit of name/baseUrl must not wipe it.
 			update: {
-				key: data.key || "",
-				publicKey,
+				...(data.key ? { key: data.key, publicKey } : {}),
 				name: data.name,
 				baseUrl: data.baseUrl,
 				updatedAt: new Date(),
@@ -114,6 +115,33 @@ export class ProviderKeysRepository {
 				},
 			},
 			include: {
+				_count: {
+					select: { languageModels: true },
+				},
+			},
+		});
+	}
+
+	/**
+	 * The custom provider as clients may see it: everything but the secret `key`.
+	 */
+	public async getCustomProviderPublic(orgId: number) {
+		return await this.prisma.organizationApiKey.findUnique({
+			where: {
+				organizationId_vendor: {
+					organizationId: orgId,
+					vendor: AiVendor.CUSTOM_OPENAI_COMPATIBLE,
+				},
+			},
+			select: {
+				id: true,
+				organizationId: true,
+				vendor: true,
+				name: true,
+				baseUrl: true,
+				publicKey: true,
+				createdAt: true,
+				updatedAt: true,
 				_count: {
 					select: { languageModels: true },
 				},
