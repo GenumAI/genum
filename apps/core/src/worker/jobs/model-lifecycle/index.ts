@@ -7,6 +7,10 @@
  * State (`ModelNotice` rows, `RetiredModelMove.notifiedAt`) is written only after the webhook
  * delivered, so an undelivered notice is retried by tomorrow's run (milestones get one day of
  * grace, moves 48 h); the consumer drops a repeated `noticeId`.
+ *
+ * Only organizations active in the last ACTIVE_WINDOW_DAYS are told. An inactive one's
+ * milestones are left unwritten, so the next one due goes out if it comes back; its pending
+ * moves are marked handled, since a move is news only while it is fresh.
  */
 
 import { getModelLifecycle } from "@/ai/models/lifecycle";
@@ -22,10 +26,12 @@ import {
 import type { Job } from "../../types";
 import { liveRecipients } from "../failure-alerts/routing";
 import { daysUntil, dueMilestone, lifecycleDate, MOVE_DROP_MS, utcDay } from "./milestones";
+import { ACTIVE_WINDOW_DAYS, queryActiveOrgs } from "./activity";
 import { buildOrgNotices, type LifecycleModel } from "./notices";
 import { buildOperatorReminder, operatorModels } from "./operator";
 
 export const MODEL_LIFECYCLE = "model-lifecycle";
+export { ACTIVE_WINDOW_DAYS };
 
 export type ModelLifecycleDeps = {
 	deliverNotice?: (d: ModelLifecycleNoticeData, o: { signal: AbortSignal }) => Promise<boolean>;
@@ -33,6 +39,8 @@ export type ModelLifecycleDeps = {
 		d: ModelLifecycleReminderData,
 		o: { signal: AbortSignal },
 	) => Promise<boolean>;
+	/** Of `ids`, the organizations active in the last ACTIVE_WINDOW_DAYS. */
+	activeOrgs?: (ids: number[], signal: AbortSignal) => Promise<Set<number>>;
 	now?: () => Date;
 	log?: (line: string) => void;
 };
@@ -74,6 +82,7 @@ export function createModelLifecycleJob(deps: ModelLifecycleDeps = {}): Job {
 	const deliverNotice = deps.deliverNotice ?? ((d, o) => webhooks.modelLifecycleNotice(d, o));
 	const deliverReminder =
 		deps.deliverReminder ?? ((d, o) => webhooks.modelLifecycleReminder(d, o));
+	const activeOrgs = deps.activeOrgs ?? queryActiveOrgs;
 	const now = deps.now ?? (() => new Date());
 	const log = deps.log ?? ((line: string) => console.log(line));
 
@@ -151,7 +160,28 @@ export function createModelLifecycleJob(deps: ModelLifecycleDeps = {}): Job {
 				}
 			}
 			const sent = await db.modelNotices.findSent(keys);
-			const notices = buildOrgNotices({ models, prompts, sent, moves, slot });
+			const built = buildOrgNotices({ models, prompts, sent, moves, slot });
+
+			// One read for every candidate. If it fails, nobody is told rather than everybody:
+			// the run throws (the operator's reminder is already out) and tomorrow retries
+			// within the milestones' day of grace.
+			let active = new Set<number>();
+			if (built.length > 0) {
+				try {
+					active = await activeOrgs(
+						built.map((n) => n.organizationId),
+						signal,
+					);
+				} catch (error) {
+					log("[worker] model-lifecycle activity query failed, no organization notified");
+					throw error;
+				}
+			}
+			const notices = built.filter((n) => active.has(n.organizationId));
+			const inactive = built.filter((n) => !active.has(n.organizationId));
+			const inactiveMoves = inactive.flatMap((n) => n.moveIds);
+			if (inactiveMoves.length > 0) await db.modelNotices.dropMoves(inactiveMoves, at);
+			log(`[worker] model-lifecycle skipped inactive orgs=${inactive.length}`);
 
 			let delivered = 0;
 			let failed = 0;
