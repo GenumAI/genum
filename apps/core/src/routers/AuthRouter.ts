@@ -19,11 +19,6 @@ export function createAdminRouter(): Router {
 	// notifications
 	router.post("/notification", asyncHandler(controller.postNotification.bind(controller)));
 
-	router.delete(
-		"/expired-invites",
-		asyncHandler(controller.deleteExpiredInvites.bind(controller)),
-	);
-
 	return router;
 }
 
