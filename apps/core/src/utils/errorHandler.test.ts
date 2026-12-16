@@ -9,7 +9,13 @@ vi.mock("@/services/sentry/init", () => ({
 	captureSentryMessage: vi.fn(),
 }));
 
+// AccessService is imported only for its error class; keep its database out of the test.
+vi.mock("@/database/db", () => ({ db: {} }));
+vi.mock("@/services/quota/send", () => ({ noticeQuotaInBackground: vi.fn() }));
+
 import { captureSentryException } from "@/services/sentry/init";
+import { ProviderKeyMissingError } from "@/services/access/AccessService";
+import { KeyOwner } from "@/services/logger/types";
 import { HttpError } from "./errors";
 import { errorHandler } from "./errorHandler";
 
@@ -59,6 +65,29 @@ describe("errorHandler", () => {
 	it("still reports server errors to Sentry", () => {
 		handle(new Error("database is on fire"));
 
+		expect(captureSentryException).toHaveBeenCalledTimes(1);
+	});
+
+	it("answers an organization's missing key with 400 and keeps it out of Sentry", () => {
+		// Quota spent and no key of its own: the organization can fix that itself.
+		const captured = handle(
+			new ProviderKeyMissingError("No OPENAI API key: add one.", KeyOwner.org),
+		);
+
+		expect(captured).toMatchObject({
+			statusCode: 400,
+			body: { statusCode: 400, message: "No OPENAI API key: add one." },
+		});
+		expect(captureSentryException).not.toHaveBeenCalled();
+	});
+
+	it("answers a missing Genum key with 500 and reports it to Sentry", () => {
+		// Genum's own system key is not configured: an operator fault.
+		const captured = handle(
+			new ProviderKeyMissingError("System API key not found for OPENAI", KeyOwner.genum),
+		);
+
+		expect(captured.statusCode).toBe(500);
 		expect(captureSentryException).toHaveBeenCalledTimes(1);
 	});
 

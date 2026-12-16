@@ -231,7 +231,7 @@ async function resolvePromptRun(data: runPromptParams) {
 		const customApiKey = await db.providerKeys.getApiKeyById(data.userOrgId, model.apiKeyId);
 		if (!customApiKey) {
 			throw refuse(
-				new Error("Custom provider API key not found"),
+				new HttpError(400, "Custom provider API key not found"),
 				ErrorKind.noProviderKey,
 				KeyOwner.custom,
 			);
