@@ -31,6 +31,20 @@ import {
 	CustomEndpointRejectedError,
 } from "@/utils/egress/custom-endpoint";
 
+export const KEY_REQUIRED_FOR_NEW_URL = "Enter the API key again when changing the provider URL";
+
+/** Whether two provider base URLs name the same endpoint (case of scheme/host, trailing slash). */
+function sameBaseUrl(a: string | null | undefined, b: string): boolean {
+	const normalize = (url: string) => {
+		try {
+			return new URL(url.trim()).href.replace(/\/+$/, "");
+		} catch {
+			return url.trim().replace(/\/+$/, "");
+		}
+	};
+	return !!a && normalize(a) === normalize(b);
+}
+
 /** Answers 400 and returns false when a custom provider URL may not be used on this instance. */
 async function customEndpointAllowed(res: Response, baseUrl: string): Promise<boolean> {
 	try {
@@ -398,6 +412,12 @@ export class OrganizationController {
 
 		// No key in the request means "keep the stored one" (the client never receives it).
 		const existing = data.key ? null : await db.providerKeys.getCustomProvider(metadata.orgID);
+		// The stored key is only reused for the URL it was entered for: sending it to a
+		// different endpoint needs the key typed again.
+		if (existing?.key && !sameBaseUrl(existing.baseUrl, data.baseUrl)) {
+			res.status(400).json({ error: KEY_REQUIRED_FOR_NEW_URL });
+			return;
+		}
 		const apiKey = data.key || existing?.key || "";
 
 		// Test connection first

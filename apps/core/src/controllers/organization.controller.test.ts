@@ -253,19 +253,64 @@ describe("OrganizationController custom provider", () => {
 		);
 	});
 
+	async function update(body: Record<string, unknown>) {
+		const { res, captured } = makeRes();
+		await controller.upsertCustomProvider(
+			makeReq(OrganizationRole.ADMIN, {
+				body: { vendor: "CUSTOM_OPENAI_COMPATIBLE", ...body },
+			}),
+			res,
+		);
+		return captured;
+	}
+
+	it("refuses a new URL without the key being entered again", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
+
+		const captured = await update({ baseUrl: "https://elsewhere.example.com/v1" });
+
+		expect(captured).toEqual({
+			statusCode: 400,
+			body: { error: "Enter the API key again when changing the provider URL" },
+		});
+		expect(testProviderConnection).not.toHaveBeenCalled();
+		expect(db.providerKeys.upsertCustomProvider).not.toHaveBeenCalled();
+	});
+
+	it("lets a keyless provider change its URL freely", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue({
+			...stored,
+			key: "",
+		} as never);
+
+		const captured = await update({ baseUrl: "https://elsewhere.example.com/v1" });
+
+		expect(captured.statusCode).toBe(200);
+		expect(testProviderConnection).toHaveBeenCalledWith("", "https://elsewhere.example.com/v1");
+	});
+
+	it("treats a trailing slash or host case as the same URL", async () => {
+		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
+
+		const captured = await update({ baseUrl: "https://LLM.example.com/v1/", name: "New name" });
+
+		expect(captured.statusCode).toBe(200);
+		expect(testProviderConnection).toHaveBeenCalledWith(stored.key, "https://LLM.example.com/v1/");
+	});
+
 	it("an update without a key tests the connection with the stored key", async () => {
 		vi.mocked(db.providerKeys.getCustomProvider).mockResolvedValue(stored as never);
 		const { res, captured } = makeRes();
 
 		await controller.upsertCustomProvider(
 			makeReq(OrganizationRole.ADMIN, {
-				body: { vendor: "CUSTOM_OPENAI_COMPATIBLE", baseUrl: "https://llm2.example.com/v1" },
+				body: { vendor: "CUSTOM_OPENAI_COMPATIBLE", baseUrl: stored.baseUrl, name: "Renamed" },
 			}),
 			res,
 		);
 
 		expect(captured.statusCode).toBe(200);
-		expect(testProviderConnection).toHaveBeenCalledWith(stored.key, "https://llm2.example.com/v1");
+		expect(testProviderConnection).toHaveBeenCalledWith(stored.key, stored.baseUrl);
 		expect(vi.mocked(db.providerKeys.upsertCustomProvider).mock.calls[0][1].key).toBe("");
 		expect(JSON.stringify(captured.body)).not.toContain(stored.key);
 	});

@@ -54,6 +54,10 @@ export default function CustomModelDialog({
 
 	const trimmedBaseUrl = providerBaseUrl.trim();
 	const isUrlChanged = trimmedBaseUrl !== initialBaseUrl;
+	// The stored key is never sent to the browser, and the server only reuses it for the
+	// URL it was entered for: a new URL needs the key typed again ("(no key)" = keyless).
+	const hasStoredKey = !!customProvider && customProvider.publicKey !== "(no key)";
+	const needsKeyAgain = hasStoredKey && isUrlChanged && !providerApiKey.trim();
 	React.useEffect(() => {
 		if (!hasInvalidBaseUrl) return;
 		if (!trimmedBaseUrl) return;
@@ -175,9 +179,11 @@ export default function CustomModelDialog({
 								onChange={(e) => setProviderApiKey(e.target.value)}
 								className="pr-10"
 								placeholder={
-									customProvider
-										? "Leave empty to keep existing key"
-										: "API key for authentication"
+									needsKeyAgain
+										? "Enter the API key for the new URL"
+										: customProvider
+											? "Leave empty to keep existing key"
+											: "API key for authentication"
 								}
 							/>
 							<button
@@ -192,6 +198,11 @@ export default function CustomModelDialog({
 								)}
 							</button>
 						</div>
+						{needsKeyAgain && (
+							<p className="text-xs text-muted-foreground">
+								Enter the API key again when changing the provider URL.
+							</p>
+						)}
 					</div>
 
 					<div className="flex items-center gap-2">
@@ -261,6 +272,7 @@ export default function CustomModelDialog({
 							!trimmedBaseUrl ||
 							isSavingProvider ||
 							!isUrlChanged ||
+							needsKeyAgain ||
 							hasInvalidBaseUrl
 						}
 					>
