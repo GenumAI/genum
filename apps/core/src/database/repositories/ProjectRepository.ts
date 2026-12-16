@@ -1,6 +1,7 @@
 import { OrganizationRole, type PrismaClient, ProjectRole } from "@/prisma";
 import type { ProjectCreateType, ProjectUpdateType } from "@/services/validate";
 import crypto from "node:crypto";
+import { hashApiKey } from "@/auth/apiKeyHash";
 
 export class ProjectRepository {
 	private prisma: PrismaClient;
@@ -262,11 +263,16 @@ export class ProjectRepository {
 		return await this.prisma.projectApiKey.create({
 			data: {
 				name,
+				// The plaintext is still written so that a rollback to the previous release,
+				// which looks keys up by it, keeps authenticating this key. Dropped next release.
 				key,
+				keyHash: hashApiKey(key),
 				publicKey,
 				projectId,
 				authorId: userId,
 			},
+			// The creator gets the full key once, as before; the hash is nobody's business.
+			omit: { keyHash: true },
 		});
 	}
 
@@ -289,9 +295,11 @@ export class ProjectRepository {
 		});
 	}
 
+	/** By hash only. There is deliberately no fallback to the plaintext column. */
 	public async getProjectApiKeyByToken(token: string) {
 		return await this.prisma.projectApiKey.findUnique({
-			where: { key: token },
+			where: { keyHash: hashApiKey(token) },
+			omit: { key: true, keyHash: true },
 		});
 	}
 
@@ -314,10 +322,4 @@ export class ProjectRepository {
 			data,
 		});
 	}
-
-	// public async getApiKeyByToken(token: string) {
-	// 	return await this.prisma.projectApiKey.findFirst({
-	// 		where: { key: token },
-	// 	});
-	// }
 }
