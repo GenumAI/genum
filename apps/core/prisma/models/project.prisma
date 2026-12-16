@@ -34,7 +34,14 @@ model ProjectMember {
 model ProjectApiKey {
     id        Int     @id @default(autoincrement())
     name      String  @db.VarChar(255)
+    /// Plaintext token. No longer read: kept, and still written on create, only so that a
+    /// rollback to the previous release still authenticates keys created after this one.
+    /// Dropped in the next release.
     key       String  @unique
+    /// Lowercase hex SHA-256 of the token's UTF-8 bytes (`hashApiKey`). Every lookup uses it.
+    /// A BEFORE INSERT trigger (migration hash_project_api_keys) fills it when an insert omits
+    /// it, which only the previous release does; drop the trigger with `key`.
+    keyHash   String  @unique
     publicKey String
     projectId Int
     project   Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
