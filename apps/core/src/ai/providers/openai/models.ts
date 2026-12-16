@@ -1,4 +1,5 @@
 import OpenAI from "openai";
+import { customEndpointFetch, publicProviderError } from "@/utils/egress/custom-endpoint";
 
 export type CustomProviderModel = {
 	id: string;
@@ -32,6 +33,7 @@ export async function listOpenAICompatibleModels(
 			baseURL: baseUrl,
 			timeout: 15_000, // 15 seconds timeout for listing models
 			maxRetries: 2,
+			fetch: customEndpointFetch(),
 		});
 
 		const response = await openai.models.list();
@@ -64,7 +66,7 @@ export async function listOpenAICompatibleModels(
 
 		return {
 			models: [],
-			error: errorMessage,
+			error: publicProviderError(error),
 		};
 	}
 }

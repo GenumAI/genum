@@ -82,6 +82,7 @@
     "prisma": "^7.10.1",
     "prisma-zod-generator": "^2.9.0",
     "tsx": "^4.23.16",
+    "undici": "^7.30.5",
     "zod": "^4.6.7"
   }
 }

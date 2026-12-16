@@ -26,6 +26,24 @@ import { PromptService } from "@/services/prompt.service";
 import { ProjectService } from "@/services/project.service";
 import { listOpenAICompatibleModels, testProviderConnection } from "@/ai/providers/openai/models";
 import { canAssignOrgRole, canManageOrgMember } from "@/auth/org-role-policy";
+import {
+	assertCustomEndpointAllowed,
+	CustomEndpointRejectedError,
+} from "@/utils/egress/custom-endpoint";
+
+/** Answers 400 and returns false when a custom provider URL may not be used on this instance. */
+async function customEndpointAllowed(res: Response, baseUrl: string): Promise<boolean> {
+	try {
+		await assertCustomEndpointAllowed(baseUrl);
+		return true;
+	} catch (e) {
+		if (e instanceof CustomEndpointRejectedError) {
+			res.status(400).json({ success: false, error: e.message });
+			return false;
+		}
+		throw e;
+	}
+}
 
 export class OrganizationController {
 	private readonly organizationService: OrganizationService;
@@ -347,6 +365,7 @@ export class OrganizationController {
 	 */
 	public async testCustomProviderConnection(req: Request, res: Response) {
 		const { apiKey, baseUrl } = TestProviderConnectionSchema.parse(req.body);
+		if (!(await customEndpointAllowed(res, baseUrl))) return;
 
 		const isConnected = await testProviderConnection(apiKey, baseUrl);
 
@@ -374,6 +393,7 @@ export class OrganizationController {
 	public async upsertCustomProvider(req: Request, res: Response) {
 		const metadata = req.genumMeta.ids;
 		const data = CustomProviderApiKeyCreateSchema.parse(req.body);
+		if (!(await customEndpointAllowed(res, data.baseUrl))) return;
 
 		// Test connection first
 		const isConnected = await testProviderConnection(data.key || "", data.baseUrl);
@@ -485,6 +505,8 @@ export class OrganizationController {
 			const provider = await this.organizationService.getValidatedCustomProvider(
 				metadata.orgID,
 			);
+
+			if (!(await customEndpointAllowed(res, provider.baseUrl))) return;
 
 			// Fetch models from provider
 			const result = await listOpenAICompatibleModels(provider.key, provider.baseUrl);
