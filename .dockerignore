@@ -1,4 +1,6 @@
+# Every env file at any depth (.env.local, .env.production, ...); no build step needs one.
 **/.env
+**/.env.*
 .cache
 assets
 # Match at every depth, not just the repo root: the release workflow runs
