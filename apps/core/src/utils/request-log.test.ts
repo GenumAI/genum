@@ -1,6 +1,6 @@
 import type { Request } from "express";
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { redactSensitive, requestLog } from "./request-log";
+import { redactSensitive, requestLog, stripRequestLogBody } from "./request-log";
 
 describe("redactSensitive", () => {
 	it("redacts a login password", () => {
@@ -140,5 +140,56 @@ describe("requestLog", () => {
 		});
 
 		expect(line).toMatch(/\[1\.2\.3\.4\] POST \/api\/public\/otel\/v1\/traces$/);
+	});
+});
+
+describe("stripRequestLogBody", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function logLine(originalUrl: string, body: unknown, ip = "203.0.113.7"): string {
+		const log = vi.spyOn(console, "log").mockImplementation(() => {});
+		requestLog({
+			headers: { "x-forwarded-for": ip },
+			socket: { remoteAddress: "10.0.0.1" },
+			method: "POST",
+			originalUrl,
+			body,
+		} as unknown as Request);
+		return log.mock.calls[0][0] as string;
+	}
+
+	it("keeps the timestamp, method and path and drops the ip and the body", () => {
+		const line = logLine("/api/v1/prompts/run", {
+			id: 7,
+			question: "Dear Anna, please find the contract attached.",
+		});
+
+		const stripped = stripRequestLogBody(line);
+
+		expect(stripped).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z: POST \/api\/v1\/prompts\/run$/);
+		expect(stripped).not.toContain("Anna");
+		expect(stripped).not.toContain("203.0.113.7");
+		expect(line.startsWith(stripped.slice(0, 24))).toBe(true);
+	});
+
+	it("drops the query string, which can carry personal data too", () => {
+		const line = logLine("/invitations?email=anna@example.com", {});
+
+		expect(stripRequestLogBody(line)).toMatch(/: POST \/invitations$/);
+	});
+
+	it("handles a forwarded-for chain and a line without a body", () => {
+		const line = logLine("/api/public/otel/v1/traces", { resourceSpans: [] }, "1.2.3.4, 5.6.7.8");
+
+		expect(stripRequestLogBody(line)).toMatch(/: POST \/api\/public\/otel\/v1\/traces$/);
+	});
+
+	it("leaves any other message unchanged", () => {
+		expect(stripRequestLogBody("Sentry initialized successfully")).toBe(
+			"Sentry initialized successfully",
+		);
+		expect(stripRequestLogBody("")).toBe("");
 	});
 });
