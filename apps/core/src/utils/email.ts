@@ -2,7 +2,7 @@ import { z } from "zod";
 
 /**
  * Email addresses are internationalized: the domain can be an IDN (`user@müller.de`,
- * RFC 5890) and, under SMTPUTF8 (RFC 6531), so can the local part (`jörg@example.com`).
+ * RFC 5890) and, under SMTPUTF8 (RFC 6531), so can the local part (`ü@example.com`).
  * Zod's default `z.email()` pattern is ASCII-only and rejects both, which is why a German
  * umlaut used to fail registration outright.
  *
@@ -39,7 +39,7 @@ export const EMAIL_PATTERN = /^[^\s@"]{1,64}@(?=[^\s@]{1,255}$)[^\s@.]+(?:\.[^\s
  *   macOS client typically sends NFD, so this is not a theoretical case.
  * - **Lowercase** the whole address. RFC 5321 §2.4 makes the domain case-insensitive
  *   outright; the local part is formally case-sensitive, but no mailbox provider we can
- *   deliver to actually treats `Jörg@` and `jörg@` as different people, and keeping the
+ *   deliver to actually treats `Ü@` and `ü@` as different people, and keeping the
  *   distinction would mean the unique index happily accepts both as separate accounts.
  * - **NFC again** after lowercasing: case folding can decompose. `İ` (U+0130) lowercases
  *   to `i` + U+0307, and the second pass is what keeps the result in a single canonical

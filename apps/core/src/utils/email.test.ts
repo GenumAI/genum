@@ -7,7 +7,7 @@ import { EMAIL_PATTERN, emailSchema, emailsMatch, normalizeEmail } from "./email
 // identically, so nothing but a byte comparison tells them apart -- which is also why the
 // decomposed form is built here rather than pasted as a literal an editor could silently
 // recompose.
-const NFC_UMLAUT = "jörg@example.com".normalize("NFC");
+const NFC_UMLAUT = "ü@example.com".normalize("NFC");
 const NFD_UMLAUT = NFC_UMLAUT.normalize("NFD");
 
 describe("normalizeEmail", () => {
@@ -17,7 +17,7 @@ describe("normalizeEmail", () => {
 	});
 
 	it("lowercases non-ASCII letters, not just ASCII ones", () => {
-		expect(normalizeEmail("JÖRG@EXAMPLE.COM")).toBe(NFC_UMLAUT);
+		expect(normalizeEmail("Ü@EXAMPLE.COM")).toBe(NFC_UMLAUT);
 	});
 
 	it("trims surrounding whitespace", () => {
@@ -70,11 +70,11 @@ describe("emailSchema", () => {
 
 describe("emailsMatch", () => {
 	it("matches the same mailbox across encoding and case", () => {
-		expect(emailsMatch(NFD_UMLAUT, "JÖRG@Example.com")).toBe(true);
+		expect(emailsMatch(NFD_UMLAUT, "Ü@Example.com")).toBe(true);
 	});
 
 	it("does not match different mailboxes", () => {
-		expect(emailsMatch(NFC_UMLAUT, "jorg@example.com")).toBe(false);
+		expect(emailsMatch(NFC_UMLAUT, "u@example.com")).toBe(false);
 	});
 });
 

@@ -10,7 +10,7 @@ import { LocalUserLoginSchema, LocalUserRegisterSchema } from "./user.type";
 // request schema still calls `z.email()`, so these tests exercise the four schemas that
 // actually stand between a person and an account.
 
-const NFC_UMLAUT = "jörg@example.com".normalize("NFC");
+const NFC_UMLAUT = "ü@example.com".normalize("NFC");
 // As a macOS client would send it, shouted, with a stray trailing space.
 const AS_TYPED = ` ${NFC_UMLAUT.normalize("NFD").toUpperCase()} `;
 
@@ -20,7 +20,7 @@ const boundaries = [
 		parse: (email: string) =>
 			AuthNewUserSchema.parse({
 				email,
-				name: "Jörg",
+				name: "Ü Tester",
 				authID: "auth0|aaa",
 				created_at: "2026-09-09T00:00:00.000Z",
 			}).email,
@@ -28,7 +28,7 @@ const boundaries = [
 	{
 		name: "LocalUserRegisterSchema",
 		parse: (email: string) =>
-			LocalUserRegisterSchema.parse({ email, name: "Jörg", password: "hunter2hunter2" })
+			LocalUserRegisterSchema.parse({ email, name: "Ü Tester", password: "hunter2hunter2" })
 				.email,
 	},
 	{
@@ -54,7 +54,7 @@ describe.each(boundaries)("$name", ({ parse }) => {
 	});
 
 	it("still rejects a domain with no dot", () => {
-		expect(() => parse("jörg@gmailcom")).toThrow();
+		expect(() => parse("ü@gmailcom")).toThrow();
 	});
 });
 
@@ -84,7 +84,7 @@ describe("the validate/types directory", () => {
 
 		expect(
 			offenders,
-			"use emailSchema from @/utils/email -- zod's own email validator is ASCII-only and rejects addresses like jörg@example.com",
+			"use emailSchema from @/utils/email -- zod's own email validator is ASCII-only and rejects addresses like ü@example.com",
 		).toEqual([]);
 	});
 });
