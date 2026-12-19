@@ -1,3 +1,4 @@
+import { UPLOAD_ACCEPT, isAllowedUpload, UPLOAD_TYPES_MESSAGE } from "@/lib/uploadTypes";
 import {
 	Dialog,
 	DialogContent,
@@ -24,7 +25,7 @@ const FileUploadDialog: React.FC<FileUploadDialogProps> = ({
 	setOpen,
 	onUpload,
 	loading = false,
-	accept = "image/*,application/pdf",
+	accept = UPLOAD_ACCEPT,
 	maxSize = 50 * 1024 * 1024, // 50MB default
 }) => {
 	const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -48,12 +49,8 @@ const FileUploadDialog: React.FC<FileUploadDialogProps> = ({
 			return `File size exceeds ${Math.round(maxSize / 1024 / 1024)}MB limit`;
 		}
 
-		// Check file type
-		const isImage = file.type.startsWith("image/");
-		const isPdf = file.type === "application/pdf";
-
-		if (!isImage && !isPdf) {
-			return "Only images and PDF files are allowed";
+		if (!isAllowedUpload(file)) {
+			return UPLOAD_TYPES_MESSAGE;
 		}
 
 		return null;
