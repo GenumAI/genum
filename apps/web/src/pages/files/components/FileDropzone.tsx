@@ -1,3 +1,4 @@
+import { UPLOAD_ACCEPT, isAllowedUpload, UPLOAD_TYPES_MESSAGE } from "@/lib/uploadTypes";
 import { forwardRef, useImperativeHandle, useRef, useState } from "react";
 import { Inbox, Loader2, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -20,7 +21,7 @@ export interface FileDropzoneHandle {
 	openPicker: () => void;
 }
 
-const DEFAULT_ACCEPT = "image/*,application/pdf";
+const DEFAULT_ACCEPT = UPLOAD_ACCEPT;
 const DEFAULT_MAX_SIZE = 50 * 1024 * 1024;
 
 const validateFile = (file: File, maxSize: number): string | null => {
@@ -28,11 +29,8 @@ const validateFile = (file: File, maxSize: number): string | null => {
 		return `File size exceeds ${Math.round(maxSize / 1024 / 1024)}MB limit`;
 	}
 
-	const isImage = file.type.startsWith("image/");
-	const isPdf = file.type === "application/pdf";
-
-	if (!isImage && !isPdf) {
-		return "Only images and PDF files are allowed";
+	if (!isAllowedUpload(file)) {
+		return UPLOAD_TYPES_MESSAGE;
 	}
 
 	return null;

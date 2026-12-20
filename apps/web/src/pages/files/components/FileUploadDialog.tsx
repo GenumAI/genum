@@ -1,3 +1,4 @@
+import { UPLOAD_ACCEPT } from "@/lib/uploadTypes";
 import {
 	Dialog,
 	DialogContent,
@@ -22,7 +23,7 @@ const FileUploadDialog: React.FC<FileUploadDialogProps> = ({
 	setOpen,
 	onUpload,
 	loading = false,
-	accept = "image/*,application/pdf",
+	accept = UPLOAD_ACCEPT,
 	maxSize = 50 * 1024 * 1024,
 }) => {
 	return (

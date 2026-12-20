@@ -122,7 +122,7 @@ describe("UserController.acceptInvitation", () => {
 		// The invitation was written NFC and the signed-in account NFD (or the other way
 		// round -- a macOS client sends NFD). They are the same mailbox and the same person,
 		// and an exact string comparison would lock the recipient out of their own invite.
-		const nfc = "jörg@example.com".normalize("NFC");
+		const nfc = "ü@example.com".normalize("NFC");
 		vi.mocked(db.organization.getInvitationByToken).mockResolvedValue(
 			invitation({ email: nfc }) as never,
 		);

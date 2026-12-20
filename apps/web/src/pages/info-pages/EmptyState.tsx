@@ -1,9 +1,10 @@
+import { UPLOAD_ACCEPT, isAllowedUpload, UPLOAD_TYPES_MESSAGE } from "@/lib/uploadTypes";
 import { Inbox, Loader2 } from "lucide-react";
 import { useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, KeyboardEvent, ReactNode } from "react";
 import { cn } from "@/lib/utils";
 
-const DEFAULT_ACCEPT = "image/*,application/pdf";
+const DEFAULT_ACCEPT = UPLOAD_ACCEPT;
 const DEFAULT_MAX_SIZE = 50 * 1024 * 1024;
 
 const validateFile = (file: File, maxSize: number): string | null => {
@@ -11,11 +12,8 @@ const validateFile = (file: File, maxSize: number): string | null => {
 		return `File size exceeds ${Math.round(maxSize / 1024 / 1024)}MB limit`;
 	}
 
-	const isImage = file.type.startsWith("image/");
-	const isPdf = file.type === "application/pdf";
-
-	if (!isImage && !isPdf) {
-		return "Only images and PDF files are allowed";
+	if (!isAllowedUpload(file)) {
+		return UPLOAD_TYPES_MESSAGE;
 	}
 
 	return null;
@@ -169,7 +167,9 @@ export const EmptyState = ({
 					<span className="text-foreground font-semibold text-[20px] leading-[28px] text-center tracking-wide">
 						{title}
 					</span>
-					<span className="text-muted-foreground text-[14px] text-center">{description}</span>
+					<span className="text-muted-foreground text-[14px] text-center">
+						{description}
+					</span>
 					{dropzone?.helperText && (
 						<span className="text-muted-foreground text-[14px] text-center">
 							{dropzone.helperText}

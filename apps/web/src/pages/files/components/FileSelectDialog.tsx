@@ -1,3 +1,4 @@
+import { UPLOAD_ACCEPT } from "@/lib/uploadTypes";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { useRef, useState } from "react";
@@ -96,7 +97,7 @@ const FileSelectDialogContent: React.FC<FileSelectDialogContentProps> = ({
 			<input
 				ref={fileInputRef}
 				type="file"
-				accept="image/*,application/pdf"
+				accept={UPLOAD_ACCEPT}
 				onChange={(e) => {
 					void handleManualFileSelect(e);
 				}}

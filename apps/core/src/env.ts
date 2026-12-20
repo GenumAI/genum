@@ -41,7 +41,7 @@ export const EnvSchema = z.object({
 	FRONTEND_URL: z.url(),
 	// Admin User
 	// Shares the API's validator so the bootstrapped admin is stored in exactly the form a
-	// later login normalizes to. Set `ADMIN_EMAIL=Jörg@Firma.de` against a plain `z.email()`
+	// later login normalizes to. Set `ADMIN_EMAIL=Ü@Firma.de` against a plain `z.email()`
 	// and the row is written as typed while the login lowercases -- the admin is locked out
 	// of the instance they just created.
 	ADMIN_EMAIL: emailSchema.optional().default("admin@admin.com"),

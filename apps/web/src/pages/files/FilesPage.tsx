@@ -1,3 +1,4 @@
+import { UPLOAD_ACCEPT } from "@/lib/uploadTypes";
 import { flexRender } from "@tanstack/react-table";
 import { useRef } from "react";
 import {
@@ -44,7 +45,7 @@ export default function FilesPage() {
 				<input
 					ref={fileInputRef}
 					type="file"
-					accept="image/*,application/pdf"
+					accept={UPLOAD_ACCEPT}
 					onChange={(e) => {
 						void handleManualFileSelect(e);
 					}}
